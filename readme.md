@@ -14,6 +14,7 @@ This artifact provides the minimal reproducible examples for *Pipelonk*’s segm
 ### Remark
 - We have made every effort to ensure that the artifact's code correctly implements the logic and computational workload described in the paper. Nonetheless, it is provided as-is, without any guarantees, and should be independently validated before use in real systems.
 - The **cpu baseline** results for the missing operators reported in the paper were obtained using the [*arkworks*’ Rust implementation](https://github.com/ZK-Garage/plonk). This artifact re-implements the same logic but uses the high-performance [_blst_](https://github.com/supranational/blst) library, written in assembly and C, resulting in baseline performance that is approximately 25%–55% faster than the data reported in the paper.
+- The thread counts used for host-side permutation in NTT and LDE are tuned for our evaluation platform, so performance may vary on other systems.
 ### Environment Requirements
 This artifact primarily targets x86_64 Linux systems equipped with NVIDIA Volta-class or newer GPUs. We have tested the code on NVIDIA H100 and RTX 4090 using CUDA 12.8 and Ubuntu 24.04. The required environment is listed below:
 - CMake ≥ 3.18
