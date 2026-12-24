@@ -21,9 +21,6 @@ __device__ inline D compress4(D a, D b, D c, D d, D z) {
     return a + z * (b + z * (c + z * d));
 }
 
-// A is supplied by the artifact. For x in H, B=x is a unique lookup tag.
-// D(x)=A(omega*x), so the permutation swaps A_i with D_(i-1).
-// q_m=1, q_o=-1, q_arith=q_hl=X^(N-1), PI=X^2, q_lookup=1.
 __global__ void witness(D *a, D *b, D *c, D *d, int off, int mask, Domain dom) {
     int i = tid(), j = off + i;
     D x = dom.w.get(8 * j);
@@ -80,8 +77,6 @@ __global__ void end_scan(D *carry, D *a, D *last, int n) {
     *carry = a[n - 1] * (*last);
 }
 
-// Layout inside an LDE-2 tile is [k,s], representing index k+s*H.
-// Advancing one row in H_N advances 8 positions in the 8N evaluation domain.
 __global__ void quotient(D *out, Pointers v, int start, int H, int K, int j, Domain dom,
                          const ParamsGPU *pp) {
     int i = tid(), k = start + i / K, s = i % K;
@@ -91,7 +86,6 @@ __global__ void quotient(D *out, Pointers v, int start, int H, int K, int j, Dom
     const auto &p = *pp;
     unsigned index = 8 * (k + s * H) + j;
     D x = dom.g.get(1) * dom.w.get(index);
-    // x^(N-1) = x^N / x; x^N is constant within this coset.
     D q = (p.vanish[j] + p.one) * dom.gi.get(1) * dom.wi.get(index);
     D a = v.v[A][i], b = v.v[B][i], c = v.v[C][i], d = v.v[D4][i];
     D z = v.v[Z][i], u = v.v[U][i], l = v.v[L1][i];
@@ -107,7 +101,6 @@ __global__ void quotient(D *out, Pointers v, int start, int H, int K, int j, Dom
                   p.sep * l * (u - p.one));
     out[i] = (gate + perm + look) * p.invvanish[j];
 }
-// Invert the eight evaluations of sum_l T_l(X)*(X^N)^l at X^N=g^N*omega_8^j.
 __global__ void unmix(Pointers p, const ParamsGPU *c, Domain dom) {
     int i = tid();
     D a[8];

@@ -1,13 +1,6 @@
 #include "zksnark.cuh"
 
 namespace cuda{
-    // void checkCudaError(cudaError_t err, const char* msg) {
-    //     if (err != cudaSuccess) {
-    //         std::cerr << "CUDA error: " << msg << " - " << cudaGetErrorString(err) << std::endl;
-    //         exit(EXIT_FAILURE);
-    //     }
-    // }
-
 
     template <typename T>
     __global__ void padding(T* input, T* output, int64_t N, int64_t pad_len) {

@@ -24,6 +24,4 @@ namespace cpu{
     SyncedMemory neg_mod_cpu(SyncedMemory input);
     SyncedMemory pad_poly_cpu(SyncedMemory input, int64_t N);
     void pad_poly_cpu_(SyncedMemory input, SyncedMemory output, int64_t N);
-    // template <typename fr>
-    // void bit_rev_permutation_parallel(fr* d_out, const fr* d_in, int lg_N);
 }

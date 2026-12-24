@@ -7,12 +7,12 @@ static const vec256 BLS12_377_r = {
     TO_LIMB_T(0x59aa76fed0000001),
     TO_LIMB_T(0x60b44d1e5c37b001),
     TO_LIMB_T(0x12ab655e9a2ca556)};
-static const vec256 BLS12_377_rRR = {/* (1<<512)%r */
+static const vec256 BLS12_377_rRR = {
                                      TO_LIMB_T(0x25d577bab861857b),
                                      TO_LIMB_T(0xcc2c27b58860591f),
                                      TO_LIMB_T(0xa7cc008fe5dc8593),
                                      TO_LIMB_T(0x011fdae7eff1c939)};
-static const vec256 BLS12_377_rONE = {/* (1<<256)%r */
+static const vec256 BLS12_377_rONE = {
                                       TO_LIMB_T(0x7d1c7ffffffffff3),
                                       TO_LIMB_T(0x7257f50f6ffffff2),
                                       TO_LIMB_T(0x16d81575512c0fee),
@@ -37,14 +37,14 @@ static const vec384 BLS12_377_P = {
     TO_LIMB_T(0x1a22d9f300f5138f),
     TO_LIMB_T(0xc63b05c06ca1493b),
     TO_LIMB_T(0x01ae3a4617c510ea)};
-static const vec384 BLS12_377_RR = {/* (1<<768)%P */
+static const vec384 BLS12_377_RR = {
                                     TO_LIMB_T(0xb786686c9400cd22),
                                     TO_LIMB_T(0x0329fcaab00431b1),
                                     TO_LIMB_T(0x22a5f11162d6b46d),
                                     TO_LIMB_T(0xbfdf7d03827dc3ac),
                                     TO_LIMB_T(0x837e92f041790bf9),
                                     TO_LIMB_T(0x006dfccb1e914b88)};
-static const vec384 BLS12_377_ONE = {/* (1<<384)%P */
+static const vec384 BLS12_377_ONE = {
                                      TO_LIMB_T(0x02cdffffffffff68),
                                      TO_LIMB_T(0x51409f837fffffb1),
                                      TO_LIMB_T(0x9f7db3a98a7d3ff2),
@@ -64,4 +64,4 @@ struct BLS12_377_Fq_G1 : public bls12_377_fq_mont {
   inline BLS12_377_Fq_G1() = default;
   inline BLS12_377_Fq_G1(const bls12_377_fq_mont& a) : bls12_377_fq_mont(a) {}
 };
-}//namespace::cpu
+}

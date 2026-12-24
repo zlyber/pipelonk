@@ -96,7 +96,6 @@ namespace cpu{
       }
   }
 
-
   SyncedMemory to_mont_cpu(SyncedMemory input) {
     SyncedMemory output(input.size());
     void* out = output.mutable_cpu_data();
@@ -289,7 +288,6 @@ namespace cpu{
     memcpy(out, in, input.size());
   }
 
-  // Function to reverse bits for an unsigned integer type
   uint32_t bit_rev_32(uint32_t i, uint32_t nbits) {
       uint32_t rev = 0;
       for (uint32_t j = 0; j < nbits; ++j) {
@@ -299,7 +297,6 @@ namespace cpu{
       return rev;
   }
 
-  // Overload for long long integer (64-bit)
   uint64_t bit_rev_64(uint64_t i, uint32_t nbits) {
       uint64_t rev = 0;
       for (uint32_t j = 0; j < nbits; ++j) {
@@ -334,8 +331,6 @@ namespace cpu{
     }
   }
 
-
-  // Worker function for each thread
   template <typename fr>
   void bit_rev_permutation_worker(
       fr* d_out,
@@ -347,7 +342,6 @@ namespace cpu{
       uint64_t N = 1 << lg_N;
       for (uint64_t i = start_idx; i < end_idx; ++i) {
           uint32_t r = bit_rev(i, lg_N);
-          // std::lock_guard<std::mutex> lock(mtx);
           if (i < r || (d_out != d_in && i == r)) {
               fr t0 = d_in[i];
               fr t1 = d_in[r];
@@ -357,7 +351,6 @@ namespace cpu{
       }
   }
 
-  // Multithreaded version of bit_rev_permutation
   template <typename fr>
   void bit_rev_permutation_parallel(
       fr* d_out,
@@ -365,24 +358,21 @@ namespace cpu{
       int lg_N) {
 
       uint64_t N = 1 << lg_N;
-      uint32_t num_threads = std::thread::hardware_concurrency();  // 获取硬件并发线程数
+      uint32_t num_threads = std::thread::hardware_concurrency();
       num_threads = 1 << (static_cast<int>(std::log2(num_threads)));
       uint32_t chunk_size = N / num_threads;
 
       std::vector<std::thread> threads;
 
-      // 启动多个线程来并行执行比特反转置换
       for (uint32_t t = 0; t < num_threads; ++t) {
           uint64_t start_idx = t * chunk_size;
           uint64_t end_idx = (t == num_threads - 1) ? N : start_idx + chunk_size;
           threads.push_back(std::thread(bit_rev_permutation_worker<fr>, d_out, d_in, lg_N, start_idx, end_idx));
       }
 
-      // 等待所有线程完成
       for (auto& t : threads) {
           t.join();
       }
   }
 
-}//namespace::cpu
-
+}

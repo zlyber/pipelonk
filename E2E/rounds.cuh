@@ -12,8 +12,6 @@ struct Prover {
     Poly srs, poly[NUM], expanded[NUM], pieces[8], temp, linear, aggregate;
     Poly eval[NUM];
     Point commits[NUM]{}, tc[8]{};
-    // The opening polynomials are fixed before the quotient round. Keep
-    // both commitments to T so the reference checks still run at opening.
     static constexpr std::array<int, 10> earlyIds{FQ, H2, T, Z, A, B, D4, H1, U, T};
     std::array<Point, 10> early{};
     Transcript transcript;
@@ -51,7 +49,6 @@ struct Prover {
         temp = arena.alloc(n);
         linear = arena.alloc(n);
         aggregate = arena.alloc(n);
-        // Wire and lookup evaluations die before the quotient chunks are written.
         for (int i = 0; i < 8; i++)
             eval[i] = pieces[i];
         eval[Z] = expanded[Z];
@@ -74,7 +71,6 @@ struct Prover {
     ~Prover() { cudaFree(dev); }
     void upload() { CUDA_CHECK(cudaMemcpy(dev, &p, sizeof(p), cudaMemcpyHostToDevice)); }
     void prepare() {
-        // Fixture construction is outside the proof timer, as is key generation.
         auto buf = arena.tmp(0, 6 * small);
         for (size_t i = 0; i < n; i += small) {
             cp(buf, eval[A].p + i, small * 32);
@@ -104,7 +100,6 @@ struct Prover {
         CUDA_CHECK(cudaStreamSynchronize(streams.lane[0]));
     }
     void wires() {
-        // Overlap independent iNTT and MSM on separate streams.
         interpolate(A);
         const char *names[] = {"w_l", "w_r", "w_o", "w_4"};
         for (int j = 0; j < 4; j++) {
@@ -112,7 +107,6 @@ struct Prover {
                 tr.first(poly[j], expanded[j], arena.base, streams.lane[0], 0);
                 if (j < 3)
                     tr.interpolate(eval[j + 1], poly[j + 1], arena.base, streams.lane[0]);
-                // Neither linear nor aggregate is live until after the quotient.
                 if (j < 2)
                     tr.first(poly[j], j == 0 ? linear : aggregate, arena.base, streams.lane[0], 7);
             });
@@ -131,15 +125,11 @@ struct Prover {
             cp(eval[FQ].p + i, buf + 4 * small, 32 * small);
         }
         sync();
-        // Table = cyclic permutation of the public fixture tuples. Each
-        // compressed query occurs once. combine_split therefore gives T,T.
         for (int id : {T, H1, H2}) {
             cp(eval[id].p, eval[FQ].p + 1, (n - 1) * 32);
             cp(eval[id].p + n - 1, eval[FQ].p, 32);
         }
         sync();
-        // Queue independent interpolations ahead of each commitment.
-        // FQ is ready first. T and H1 can be interpolated during its MSM.
         interpolate(FQ);
         auto s = streams.lane[0];
         commitWithTransforms(FQ, "f", [&] {
@@ -170,7 +160,6 @@ struct Prover {
             }
             ratios<<<grid(small), threads>>>(r, ptr, i, tr.dom, dev, look);
             cp(last, r + small - 1, 32);
-            // The artifact writes the exclusive scan back into its input.
             accumulate_mul_poly_(view(r, small * 32), view(scratch, small * 32));
             scale_scan<<<grid(small), threads>>>(r, carry);
             end_scan<<<1, 1>>>(carry, r, last, small);
@@ -192,11 +181,8 @@ struct Prover {
                 tr.first(poly[id], expanded[id], arena.base, streams.lane[0], 0);
         });
         grand(U);
-        // All evaluation inputs are now dead. Start LDE-1 while committing U.
         commitWithTransforms(U, nullptr, [&] {
             tr.first(poly[U], expanded[U], arena.base, streams.lane[0], 0);
-            // The last lookup evaluations have died. A quotient piece can
-            // temporarily hold the corresponding coset input until recover.
             for (int j = 5; j < 8; j++)
                 tr.first(poly[C], pieces[j], arena.base, streams.lane[0], j);
         });
@@ -209,8 +195,6 @@ struct Prover {
     void quotient_round() {
         int K = tr.K, H = tr.H;
         int rows = qsize / K;
-        // Lane 1 owns the MSM workspace exclusively until the join. The
-        // submitting thread also owns the MSM host reduction and counter.
         int device;
         CUDA_CHECK(cudaGetDevice(&device));
         auto pending = std::async(std::launch::async, [this, device] {
@@ -218,8 +202,6 @@ struct Prover {
             for (size_t i = 0; i < earlyIds.size(); i++)
                 early[i] = commit(poly[earlyIds[i]]);
         });
-        // Lane 0 handles column NTT
-        // and recovery, while lanes 0 and 2 alternate quotient tiles.
         for (int j = 0; j < 8; j++) {
             Poly source[NUM];
             for (int k = 0; k < NUM; k++) {
@@ -236,7 +218,6 @@ struct Prover {
                 }
                 tr.first(poly[k], expanded[k], arena.base, streams.lane[0], j);
             }
-            // Wait for the transform workspace, never the independent MSM lane.
             CUDA_CHECK(cudaStreamSynchronize(streams.lane[0]));
             for (int r = 0; r < H; r += rows) {
                 int lane = (r / rows) & 1;

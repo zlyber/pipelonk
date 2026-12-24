@@ -39,4 +39,4 @@ SyncedMemory msm_collect_cpu(SyncedMemory step1res, int64_t npoints) {
     pippenger_collect(static_cast<cpu::fq*>(out_cpu), static_cast<cpu::fq*>(step1res_cpu), npoints, numel);
     return out;
   }
-}//namespace::cpu
+}

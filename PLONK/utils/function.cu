@@ -418,7 +418,6 @@ void writeToFile(const std::string& filename, uint64_t* array, uint64_t size) {
         return;
     }
 
-    // 写入数组到文本文件，每个元素占一行
     for (uint64_t i = 0; i < size; ++i) {
         outfile << array[i] << std::endl;
     }
@@ -431,15 +430,12 @@ void writeToFile(const std::string& filename, uint64_t* array, uint64_t size) {
 }
 
 void rotate_indices(uint32_t& idx0, uint32_t& idx1, int stage, int iterations) {
-    // rotate "iterations" bits in indices
     uint32_t mask = ((uint32_t)1 << (stage + iterations)) - ((uint32_t)1 << stage);
 
-    // Rotate idx0
     uint32_t rotw = idx0 & mask;
     rotw = (rotw >> 1) | (rotw << (iterations - 1));
     idx0 = (idx0 & ~mask) | (rotw & mask);
 
-    // Rotate idx1
     rotw = idx1 & mask;
     rotw = (rotw >> 1) | (rotw << (iterations - 1));
     idx1 = (idx1 & ~mask) | (rotw & mask);
@@ -471,7 +467,6 @@ void calculate_indices(uint32_t tid, int stage1, int iterations1, int stage2, in
     map[idx1_1] = idx2_1;
 }
 
-// Function to reverse bits for an unsigned integer type
 uint32_t bit_rev_32(uint32_t i, uint32_t nbits) {
     uint32_t rev = 0;
     for (uint32_t j = 0; j < nbits; ++j) {
@@ -481,7 +476,6 @@ uint32_t bit_rev_32(uint32_t i, uint32_t nbits) {
     return rev;
 }
 
-// Overload for long long integer (64-bit)
 uint64_t bit_rev_64(uint64_t i, uint32_t nbits) {
     uint64_t rev = 0;
     for (uint32_t j = 0; j < nbits; ++j) {
@@ -490,7 +484,6 @@ uint64_t bit_rev_64(uint64_t i, uint32_t nbits) {
     }
     return rev;
 }
-
 
 uint32_t bit_rev(uint32_t i, uint32_t nbits) {
     if (sizeof(i) == 4 || nbits <= 32) {

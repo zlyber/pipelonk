@@ -1,6 +1,5 @@
 #pragma once
 #include "runtime.cuh"
-// ABI of the bundled PLONK/blst/src/server.c. Coordinates are Montgomery Fp.
 struct Point {
     uint64_t data[18];
 };
@@ -39,8 +38,6 @@ inline std::array<unsigned char, 48> encode(Point p) {
     blst_p1_compress(b.data(), &p);
     return b;
 }
-// PUBLIC, deliberately insecure test SRS for reproducible timings only.
-// Generate disjoint runs of consecutive doubles and batch-normalize off the clock.
 inline void setup_srs(Affine *out, size_t n) {
     constexpr int span = 4096;
 #pragma omp parallel for num_threads(16)
@@ -94,22 +91,17 @@ struct MSM {
     std::vector<xyzz_t<cpu::fq>> host;
     bool streamKey;
     Stream transfer{};
-    // Multiple transfers can be queued without changing the size of a
-    // single MSM. The two event arrays protect each slot from early reuse.
     static constexpr int maxDepth = 16;
     int depth = 1;
     cudaEvent_t ready[maxDepth]{}, consumed[maxDepth]{};
     MSM(size_t count, bool spill) : m(count), streamKey(spill) {
         CUDA_CHECK(cudaDeviceGetAttribute(&sm, cudaDevAttrMultiProcessorCount, 0));
-        // In Table 2, tiles above 64 MiB are whole columns handled by the original operator.
         streaming = m <= 64 * MiB / 32;
         window = streaming ? 15 : std::min(lg(m) - 8, 18);
         nwins = 254 / window + 1;
         size_t rows = size_t(nwins) << (window - 1);
         if (streaming) {
             require(m >= 1024 && m % 1024 == 0, "streamed MSM expects whole blocks");
-            // One XYZZ, end and rank per bucket, two uint32 arrays of
-            // signed digits / indices, and the histogram of bucket lengths.
             wsBytes = rows * 200 + nwins * m * 8 + 4096;
             outBytes = nwins * 512 * 192;
         } else {
@@ -133,8 +125,6 @@ struct MSM {
         cudaStreamDestroy(transfer);
     }
     size_t scratch() const {
-        // A host scalar tile can be canonicalized in place. Reserve point
-        // staging only when the SRS does not reside on the GPU.
         size_t staging = (streamKey ? 4 : 1) * depth;
         return (wsBytes + 2 * outBytes + 31) / 32 + staging * m;
     }
@@ -142,13 +132,9 @@ struct MSM {
                  const std::function<void()> &launch = {}) {
         require(n && n % m == 0, "MSM expects complete tiles");
         require(streaming || n == m, "large MSM must fit in one tile");
-        // Preserve the two output slots in the measured arena layout so the
-        // same columns stay resident across runs with the same memory budget.
         D *sum = buf + wsBytes / 32;
         D *staging = sum + 2 * outBytes / 32;
         for (size_t i = 0; i < n; i += m) {
-            // Only the transfer stream touches the next tile while the
-            // current Pippenger pass owns its own points and scalars.
             int lane = (i / m) % depth;
             D *data = staging + lane * (streamKey ? 4 : 1) * m;
             if (i >= depth * m)
@@ -175,8 +161,6 @@ struct MSM {
                                     view(sum, outBytes), sm, s);
             }
             CUDA_CHECK(cudaEventRecord(consumed[lane], s));
-            // Seed the compute queue before issuing long transform DMAs.
-            // This is a host call during submission, not a CUDA host callback.
             if (launch && i / m + 1 == std::min(size_t(depth), n / m))
                 launch();
         }

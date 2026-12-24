@@ -76,7 +76,6 @@ inline void put1(D *p, F x) {
 struct Plan {
     int logn, gb, ntt, msm, lde1, lde2, quot;
 };
-// Segment sizes are MiB. Zero denotes an unsplit operator in Table 2.
 constexpr Plan table[] = {{20, 24, 32, 0, 0, 0, 256},         {20, 16, 32, 0, 0, 0, 256},
                           {20, 8, 32, 0, 0, 0, 256},          {22, 48, 128, 0, 0, 0, 1024},
                           {22, 24, 128, 128, 1024, 256, 256}, {22, 16, 128, 16, 128, 128, 128},
@@ -97,7 +96,6 @@ struct Arena {
     Arena(size_t cap, size_t scratch, size_t useful) : work(scratch) {
         size_t free, total;
         CUDA_CHECK(cudaMemGetInfo(&free, &total));
-        // Leave room for the context, transform plans and operator-local reductions.
         size_t reserve = 1024 * MiB;
         require(std::min(free, cap) > scratch + reserve, "workspace exceeds device budget");
         bytes = std::min(useful + work, std::min(free, cap) - reserve);

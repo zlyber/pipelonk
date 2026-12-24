@@ -5,9 +5,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS}  -std=c++17 -O0 -Xcompiler -fPIC -g -w ${CUDA_GEN_CODE}")
 set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -Wno-deprecated-gpu-targets")
 
-# Automatically detect target GPU architecture
 set(CMAKE_CUDA_ARCHITECTURES native)
-
 
 find_package(Threads REQUIRED)
 find_package(CUDA REQUIRED)
@@ -22,14 +20,11 @@ include_directories(
     ${CUDA_INCLUDE_DIRS}
 )
 
-
-
 file(GLOB_RECURSE plonk_utils_cpp "${ROOT_DIR}/PLONK/utils/*.cpp")
 file(GLOB_RECURSE plonk_utils_cuda "${ROOT_DIR}/PLONK/utils/*.cu")
 file(GLOB_RECURSE caffe_cpp "${ROOT_DIR}/caffe/*.cpp")
 file(GLOB_RECURSE caffe_utils_cpp "${ROOT_DIR}/caffe/utils/*.cpp")
 file(GLOB test "${ROOT_DIR}/miss_ops.cu")
-
 
 set(CPU_SRCS  ${plonk_utils_cpp} ${caffe_cpp} ${caffe_utils_cpp})
 set(CUDA_SRCS ${plonk_utils_cuda} ${test})

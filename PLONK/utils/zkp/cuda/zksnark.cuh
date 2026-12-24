@@ -134,4 +134,4 @@ namespace cuda
       SyncedMemory delta, SyncedMemory epsilon, SyncedMemory zeta, SyncedMemory one,
       SyncedMemory lookup_seq, SyncedMemory lookup_seq_sq, SyncedMemory lookup_seq_cu,  
       SyncedMemory result,  cudaStream_t stream = (cudaStream_t)0);
-} // namespace cuda
+}

@@ -6,7 +6,6 @@
 #include "PLONK/utils/function.cuh"
 
 void read_file(const char* filename, void* data){
-   // 打开文件
    std::ifstream file(filename, std::ios::binary);
    if (!file) {
     std::cerr << "Error opening file: " << filename << std::endl;
@@ -68,7 +67,6 @@ SyncedMemory naive_div(int lg_N, SyncedMemory input, SyncedMemory divisor){
 
     cpu::BLS12_381_Fr_G1* remainder_ = reinterpret_cast<cpu::BLS12_381_Fr_G1*>(remainder.mutable_cpu_data());
 
-    //divisor_len = 2
     while (remainder_len >= 2){
         cpu::BLS12_381_Fr_G1 remainder_leading = remainder_[remainder_len - 1];
         cpu::BLS12_381_Fr_G1 cur_q_coeff = remainder_leading * divisor_leading_inv;
@@ -95,7 +93,6 @@ int main() {
     void* inp_ = input.mutable_cpu_data();
     const char* file_path = "../../input.bin";
 
-    // bench grand product
     std::cout << "test grand product" << std::endl;
     for (int rep = 0; rep < 3; ++rep) {
         read_file(file_path, inp_);
@@ -129,8 +126,7 @@ int main() {
         cudaEventDestroy(stop);
     }
 
-    // bench poly evaluation
-    SyncedMemory point(4*sizeof(uint64_t)); //random choose
+    SyncedMemory point(4*sizeof(uint64_t));
     uint64_t pointt[4] = {123456789UL, 987654321UL, 1122334455UL, 6677889900UL};
     memcpy(point.mutable_cpu_data(), pointt, point.size());
 
@@ -157,10 +153,9 @@ int main() {
         cudaEventDestroy(stop);
     }
 
-    // bench poly division
     std::cout << "test poly division" << std::endl;
 
-    SyncedMemory divisor(8*sizeof(uint64_t)); //x-z, z can be random
+    SyncedMemory divisor(8*sizeof(uint64_t));
     uint64_t divisorr[8] = {123456789123456789UL, 987654321987654321UL, 1122334455667788UL, 1122334455667788UL, 8589934590UL, 6378425256633387010UL, 11064306276430008309UL, 1739710354780652911UL};
     memcpy(divisor.mutable_cpu_data(), divisorr, divisor.size());
 

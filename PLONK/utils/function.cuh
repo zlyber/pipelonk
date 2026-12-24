@@ -217,7 +217,6 @@ void bit_rev_step2_worker_chunk(
     }
 }
 
-// Multithreaded version of bit_rev_permutation
 template <typename fr>
 void bit_rev_step1_parallel(
     fr* d_out,

@@ -27,7 +27,6 @@ __launch_bounds__(768, 1) __global__ void _GS_NTT(
   const index_t inp_mask = ((index_t)1 << (stage - 1)) - 1;
   const index_t out_mask = ((index_t)1 << (stage - iterations)) - 1;
 
-  // rearrange |tid|'s bits
   index_t idx0 = (tid & ~inp_mask) * 2;
   idx0 += (tid << (stage - iterations)) & inp_mask;
   idx0 += (tid >> (iterations - 1)) & out_mask;
@@ -49,7 +48,6 @@ __launch_bounds__(768, 1) __global__ void _GS_NTT(
 
     extern __shared__ char shmem[];
     auto shared_exchange = reinterpret_cast<fr_t*>(shmem);
-    // extern __shared__ fr_t shared_exchange[];
 
     bool pos = rank < laneMask;
 #ifdef __CUDA_ARCH__
@@ -126,7 +124,6 @@ __launch_bounds__(768, 1) __global__ void _GS_NTT(
     r1 *= *(reinterpret_cast<const fr_t*>(d_domain_size_inverse));
   }
 
-  // rotate "iterations" bits in indices
   index_t mask = ((index_t)1 << stage) - ((index_t)1 << (stage - iterations));
   index_t rotw = idx0 & mask;
   rotw = (rotw << 1) | (rotw >> (iterations - 1));
@@ -183,13 +180,13 @@ void GSkernel(
           break;
         case 12:
           intermediate_twiddle_shift = ::std::max(12 - lg_domain_size, 0);
-          d_intermediate_twiddles = radix_middles; // radix6_twiddles_6
+          d_intermediate_twiddles = radix_middles;
           _GS_NTT<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         case 18:
           intermediate_twiddle_shift = ::std::max(18 - lg_domain_size, 0);
           d_intermediate_twiddles =
-              radix_middles + 64 * 64; // radix6_twiddles_12
+              radix_middles + 64 * 64;
           _GS_NTT<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -206,7 +203,7 @@ void GSkernel(
         case 14:
           intermediate_twiddle_shift = ::std::max(14 - lg_domain_size, 0);
           d_intermediate_twiddles =
-              radix_middles + 64 * 64 + 4096 * 64; // radix7_twiddles_7
+              radix_middles + 64 * 64 + 4096 * 64;
           _GS_NTT<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -215,7 +212,7 @@ void GSkernel(
       }
       break;
     case 8:
-      d_radixX_twiddles = radix7_twiddles + 64; // radix8_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64;
       switch (*stage) {
         case 8:
           _GS_NTT<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -223,7 +220,7 @@ void GSkernel(
         case 16:
           intermediate_twiddle_shift = ::std::max(16 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64 +
-              128 * 128; // radix8_twiddles_8
+              128 * 128;
           _GS_NTT<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -232,7 +229,7 @@ void GSkernel(
       }
       break;
     case 9:
-      d_radixX_twiddles = radix7_twiddles + 64 + 128; // radix9_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64 + 128;
       switch (*stage) {
         case 9:
           _GS_NTT<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -240,7 +237,7 @@ void GSkernel(
         case 18:
           intermediate_twiddle_shift = ::std::max(18 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64 +
-              128 * 128 + 256 * 256; // radix9_twiddles_9
+              128 * 128 + 256 * 256;
           _GS_NTT<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -249,7 +246,7 @@ void GSkernel(
       }
       break;
     case 10:
-      d_radixX_twiddles = radix7_twiddles + 64 + 128 + 256; // radix10_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64 + 128 + 256;
       switch (*stage) {
         case 10:
           _GS_NTT<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);

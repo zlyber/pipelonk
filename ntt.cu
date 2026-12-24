@@ -23,7 +23,6 @@ static_assert(sizeof(cpu::BLS12_381_Fr_G1) == 4 * sizeof(uint64_t),
               "field element layout assumes four 64-bit limbs");
 
 void read_file(const char* filename, void* data){
-   // 打开文件
    std::ifstream file(filename, std::ios::binary);
    if (!file) {
     std::cerr << "Error opening file: " << filename << std::endl;

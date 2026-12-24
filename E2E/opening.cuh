@@ -26,7 +26,6 @@ struct Claim {
         if (!blst_p1_in_g1(&commitment) || !blst_p1_in_g1(&witness))
             return false;
         auto lhs = add(commitment, mul(G(), -value));
-        // e(C - yG + xW, G2) = e(W, [tau]G2).
         lhs = add(lhs, mul(witness, point));
         G2 key;
         unsigned char two[32] = {2};
@@ -103,7 +102,6 @@ struct Example : Prover {
         }
         sync();
     }
-    // Reuse the same powers for all polynomials at a given point.
     void evaluations(F x, F *result, std::initializer_list<int> ids) {
         D *powers = arena.tmp(0, 2 * small + 1), *buf = powers + small, *arg = buf + small;
         put1(arg, x);
@@ -177,8 +175,6 @@ struct Example : Prover {
         push("b_next_eval", next[B]);
         push("d_next_eval", next[D4]);
     }
-    // Synthetic division from high to low. The artifact takes c=-x in X+c.
-    // The next segment receives the previous segment's full Horner remainder.
     Point divide(F x, F y) {
         D *buf = arena.tmp(0, small + 4);
         D *aux = buf + small;

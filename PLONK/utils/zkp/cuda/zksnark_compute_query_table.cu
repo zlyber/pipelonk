@@ -22,7 +22,6 @@ namespace cuda{
         }
     }
 
-
     template <typename T>
     __global__ void compress_poly_cuda(T* f, T* f_0, T* challenge, int64_t N) {
         int64_t tid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -135,4 +134,4 @@ namespace cuda{
                                 reinterpret_cast<fr*>(c_gpu), numel,
                                 stream);
     }
-}//namespace::cuda
+}

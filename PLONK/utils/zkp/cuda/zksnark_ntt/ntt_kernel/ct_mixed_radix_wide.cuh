@@ -35,7 +35,6 @@ __launch_bounds__(768, 1) __global__ void _map(
   const index_t thread_ntt_pos = (tid >> (iterations - 1)) & (inp_ntt_size - 1);
 #endif
 
-  // rearrange |tid|'s bits
   index_t idx0 = tid & ~(out_ntt_size - 1);
   idx0 += (tid << stage) & (out_ntt_size - 1);
   idx0 = idx0 * 2 + thread_ntt_pos;
@@ -75,7 +74,6 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT(
   const index_t thread_ntt_pos = (tid >> (iterations - 1)) & (inp_ntt_size - 1);
 #endif
 
-  // rearrange |tid|'s bits
   index_t idx0 = tid & ~(out_ntt_size - 1);
   idx0 += (tid << stage) & (out_ntt_size - 1);
   idx0 = idx0 * 2 + thread_ntt_pos;
@@ -149,11 +147,8 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT(
 
     fr_t t = d_radixX_twiddles[rank << (radix - (s + 1))];
 
-    // shfl_bfly through the shared memory
     extern __shared__ char shmem[];
     auto shared_exchange = reinterpret_cast<fr_t*>(shmem);
-
-    // extern __shared__ fr_t shared_exchange[];
 
 #ifdef __CUDA_ARCH__
     fr_t x = fr_t::csel(r1, r0, pos);
@@ -175,7 +170,6 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT(
     r1 *= *(reinterpret_cast<const fr_t*>(d_domain_size_inverse));
   }
 
-  // rotate "iterations" bits in indices
   index_t mask = ((index_t)1 << (stage + iterations)) - ((index_t)1 << stage);
   index_t rotw = idx0 & mask;
   rotw = (rotw >> 1) | (rotw << (iterations - 1));
@@ -263,7 +257,7 @@ void CTkernel(
       }
       break;
     case 8:
-      d_radixX_twiddles = radix7_twiddles + 64; // radix8_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64;
       switch (*stage) {
         case 0:
           _CT_NTT<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -271,7 +265,7 @@ void CTkernel(
         case 8:
           intermediate_twiddle_shift = ::std::max(16 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64 +
-              128 * 128; // radix8_twiddles_8
+              128 * 128;
           _CT_NTT<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -280,7 +274,7 @@ void CTkernel(
       }
       break;
     case 9:
-      d_radixX_twiddles = radix7_twiddles + 64 + 128; // radix9_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64 + 128;
       switch (*stage) {
         case 0:
           _CT_NTT<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -288,7 +282,7 @@ void CTkernel(
         case 9:
           intermediate_twiddle_shift = ::std::max(18 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64 +
-              128 * 128 + 256 * 256; // radix9_twiddles_9
+              128 * 128 + 256 * 256;
           _CT_NTT<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -297,7 +291,7 @@ void CTkernel(
       }
       break;
     case 10:
-      d_radixX_twiddles = radix7_twiddles + 64 + 128 + 256; // radix10_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64 + 128 + 256;
       switch (*stage) {
         case 0:
           _CT_NTT<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -392,7 +386,6 @@ void CTkernel1(
           intermediate_twiddle_shift = ::std::max(14 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64;
           _CT_NTT<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
-          // _map<<<NTT_CONFIGURATION>>>(MAP_ARGUMENTS);
           break;
         default:
           _CT_NTT<1><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -400,7 +393,7 @@ void CTkernel1(
       }
       break;
     case 8:
-      d_radixX_twiddles = radix7_twiddles + 64; // radix8_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64;
       switch (*stage) {
         case 0:
           _CT_NTT<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -408,7 +401,7 @@ void CTkernel1(
         case 8:
           intermediate_twiddle_shift = ::std::max(16 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64 +
-              128 * 128; // radix8_twiddles_8
+              128 * 128;
           _CT_NTT<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -417,7 +410,7 @@ void CTkernel1(
       }
       break;
     case 9:
-      d_radixX_twiddles = radix7_twiddles + 64 + 128; // radix9_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64 + 128;
       switch (*stage) {
         case 0:
           _CT_NTT<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -425,7 +418,7 @@ void CTkernel1(
         case 9:
           intermediate_twiddle_shift = ::std::max(18 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64 +
-              128 * 128 + 256 * 256; // radix9_twiddles_9
+              128 * 128 + 256 * 256;
           _CT_NTT<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -434,7 +427,7 @@ void CTkernel1(
       }
       break;
     case 10:
-      d_radixX_twiddles = radix7_twiddles + 64 + 128 + 256; // radix10_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64 + 128 + 256;
       switch (*stage) {
         case 0:
           _CT_NTT<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -479,8 +472,6 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_(
   const index_t tid = threadIdx.x + blockDim.x * (index_t)blockIdx.x;
   const index_t global_tid = tid + offset;
 
-  // const index_t inp_ntt_size = (index_t)1 << stage;
-  // const index_t out_ntt_size = (index_t)1 << (stage + iterations - 1);
   const index_t inp_ntt_size = (index_t)1;
   const index_t out_ntt_size = (index_t)1 << (iterations - 1);
 #if 1
@@ -489,9 +480,7 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_(
   const index_t thread_ntt_pos = (tid >> (iterations - 1)) & (inp_ntt_size - 1);
 #endif
 
-  // rearrange |tid|'s bits
   index_t idx0 = tid & ~(out_ntt_size - 1);
-  // idx0 += (tid << stage) & (out_ntt_size - 1);
   idx0 += tid & (out_ntt_size - 1);
   idx0 = idx0 * 2 + thread_ntt_pos;
   index_t idx1 = idx0 + inp_ntt_size;
@@ -568,11 +557,8 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_(
 
     fr_t t = d_radixX_twiddles[rank << (radix - (s + 1))];
 
-    // shfl_bfly through the shared memory
     extern __shared__ char shmem[];
     auto shared_exchange = reinterpret_cast<fr_t*>(shmem);
-
-    // extern __shared__ fr_t shared_exchange[];
 
 #ifdef __CUDA_ARCH__
     fr_t x = fr_t::csel(r1, r0, pos);
@@ -594,7 +580,6 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_(
     r1 *= *(reinterpret_cast<const fr_t*>(d_domain_size_inverse));
   }
 
-  // rotate "iterations" bits in indices
   index_t mask = ((index_t)1 << (stage + iterations)) - ((index_t)1 << stage);
   index_t rotw = idx0 & mask;
   rotw = (rotw >> 1) | (rotw << (iterations - 1));
@@ -632,8 +617,6 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_without_rotate(
   const index_t tid = threadIdx.x + blockDim.x * (index_t)blockIdx.x;
   const index_t global_tid = tid + offset;
 
-  // const index_t inp_ntt_size = (index_t)1 << stage;
-  // const index_t out_ntt_size = (index_t)1 << (stage + iterations - 1);
   const index_t inp_ntt_size = (index_t)1;
   const index_t out_ntt_size = (index_t)1 << (iterations - 1);
 #if 1
@@ -642,9 +625,7 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_without_rotate(
   const index_t thread_ntt_pos = (tid >> (iterations - 1)) & (inp_ntt_size - 1);
 #endif
 
-  // rearrange |tid|'s bits
   index_t idx0 = tid & ~(out_ntt_size - 1);
-  // idx0 += (tid << stage) & (out_ntt_size - 1);
   idx0 += tid & (out_ntt_size - 1);
   idx0 = idx0 * 2 + thread_ntt_pos;
   index_t idx1 = idx0 + inp_ntt_size;
@@ -721,11 +702,8 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_without_rotate(
 
     fr_t t = d_radixX_twiddles[rank << (radix - (s + 1))];
 
-    // shfl_bfly through the shared memory
     extern __shared__ char shmem[];
     auto shared_exchange = reinterpret_cast<fr_t*>(shmem);
-
-    // extern __shared__ fr_t shared_exchange[];
 
 #ifdef __CUDA_ARCH__
     fr_t x = fr_t::csel(r1, r0, pos);
@@ -828,7 +806,7 @@ void CTkernel_(
       }
       break;
     case 8:
-      d_radixX_twiddles = radix7_twiddles + 64; // radix8_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64;
       switch (stage) {
         case 0:
           _CT_NTT_<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -836,7 +814,7 @@ void CTkernel_(
         case 8:
           intermediate_twiddle_shift = ::std::max(16 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64 +
-              128 * 128; // radix8_twiddles_8
+              128 * 128;
           _CT_NTT_<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -845,7 +823,7 @@ void CTkernel_(
       }
       break;
     case 9:
-      d_radixX_twiddles = radix7_twiddles + 64 + 128; // radix9_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64 + 128;
       switch (stage) {
         case 0:
           _CT_NTT_<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -853,7 +831,7 @@ void CTkernel_(
         case 9:
           intermediate_twiddle_shift = ::std::max(18 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64 +
-              128 * 128 + 256 * 256; // radix9_twiddles_9
+              128 * 128 + 256 * 256;
           _CT_NTT_<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -862,7 +840,7 @@ void CTkernel_(
       }
       break;
     case 10:
-      d_radixX_twiddles = radix7_twiddles + 64 + 128 + 256; // radix10_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64 + 128 + 256;
       switch (stage) {
         case 0:
           _CT_NTT_<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -876,7 +854,6 @@ void CTkernel_(
       assert(false);
   }
 
-  // *stage += radix;
 #undef NTT_CONFIGURATION
 #undef NTT_ARGUMENTS
 }
@@ -1055,7 +1032,7 @@ void CTkernel_lambda(
       }
       break;
     case 8:
-      d_radixX_twiddles = radix7_twiddles + 64; // radix8_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64;
       switch (stage) {
         case 0:
           _CT_NTT_<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -1063,7 +1040,7 @@ void CTkernel_lambda(
         case 8:
           intermediate_twiddle_shift = ::std::max(16 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64 +
-              128 * 128; // radix8_twiddles_8
+              128 * 128;
           _CT_NTT_<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -1072,7 +1049,7 @@ void CTkernel_lambda(
       }
       break;
     case 9:
-      d_radixX_twiddles = radix7_twiddles + 64 + 128; // radix9_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64 + 128;
       switch (stage) {
         case 0:
           _CT_NTT_<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -1080,7 +1057,7 @@ void CTkernel_lambda(
         case 9:
           intermediate_twiddle_shift = ::std::max(18 - lg_domain_size, 0);
           d_intermediate_twiddles = radix_middles + 64 * 64 + 4096 * 64 +
-              128 * 128 + 256 * 256; // radix9_twiddles_9
+              128 * 128 + 256 * 256;
           _CT_NTT_<2><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
           break;
         default:
@@ -1089,7 +1066,7 @@ void CTkernel_lambda(
       }
       break;
     case 10:
-      d_radixX_twiddles = radix7_twiddles + 64 + 128 + 256; // radix10_twiddles
+      d_radixX_twiddles = radix7_twiddles + 64 + 128 + 256;
       switch (stage) {
         case 0:
           _CT_NTT_<0><<<NTT_CONFIGURATION>>>(NTT_ARGUMENTS);
@@ -1103,7 +1080,6 @@ void CTkernel_lambda(
       assert(false);
   }
 
-  // *stage += radix;
 #undef NTT_CONFIGURATION
 #undef NTT_ARGUMENTS
 }

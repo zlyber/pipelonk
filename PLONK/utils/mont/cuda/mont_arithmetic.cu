@@ -368,7 +368,6 @@ static void repeat_to_poly_cuda_template(T* input, T* output, int64_t N, cudaStr
     CUDA_CHECK(cudaGetLastError());
 }
 
-
 SyncedMemory to_mont_cuda(SyncedMemory input) {
   SyncedMemory output(input.size());
   void* out_gpu = output.mutable_gpu_data();
@@ -409,7 +408,6 @@ SyncedMemory to_base_cuda(SyncedMemory input, cudaStream_t stream) {
   to_base_cuda_template(out_ptr, numel, stream);
   return output;
 }
-
 
 SyncedMemory inv_mod_cuda(SyncedMemory input) {
   SyncedMemory output(input.size());
@@ -527,7 +525,6 @@ SyncedMemory poly_reduce_cuda(SyncedMemory x, SyncedMemory coeff) {
   return y;
 }
 
-
 SyncedMemory poly_div_cuda(SyncedMemory divid_poly, SyncedMemory c) {
   void* in_gpu = divid_poly.mutable_gpu_data();
   SyncedMemory tiring(c.size()); 
@@ -555,4 +552,4 @@ void accumulate_mul_poly_cuda_(SyncedMemory product_poly, SyncedMemory output, c
   accumulate_mul_poly_cuda_template(reinterpret_cast<fr*>(in_gpu), reinterpret_cast<fr*>(out_gpu), product_poly.size()/sizeof(uint64_t), stream);
 }
 
-}//namespace::cuda
+}

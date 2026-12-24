@@ -1,5 +1,3 @@
-// Streaming Pippenger on the artifact's Fr, G1 and signed-digit kernels.
-// This TU keeps the artifact header's internal sort kernels local to E2E.
 #include "PLONK/utils/mont/cuda/curve_def.cuh"
 #include "PLONK/utils/zkp/cuda/ec/xyzz_t.hpp"
 #include <cooperative_groups.h>
@@ -16,9 +14,6 @@ using Stored = Bucket::mem_t;
 using Point = Bucket::affine_t::mem_t;
 static_assert(sizeof(Stored) == 192 && sizeof(Point) == 96);
 
-// The breakdown kernel packs the sign in bit 31 and the absolute value
-// modulo 2^(w-1) in the low bits. As in sppark, spread the partial high
-// window over sub-buckets, which integrate() weights as a single digit.
 __device__ inline unsigned bucket_id(unsigned v, unsigned i, int shift, int mask) {
     return (((v - 1) << shift) | (i & ((1u << shift) - 1))) & mask;
 }
@@ -37,8 +32,6 @@ __global__ void distribute(unsigned *counts, const unsigned *digits, unsigned *i
         index[win * m + pos] = i | (v & 0x80000000u);
 }
 
-// Exclusive prefix per window. The scatter atomics turn the exclusive
-// starts into inclusive ends, so no second prefix buffer is needed.
 __global__ void starts(unsigned *hist, int rows) {
     __shared__ unsigned totals[32];
     unsigned *row = hist + blockIdx.x * rows;
@@ -70,15 +63,11 @@ __global__ void starts(unsigned *hist, int rows) {
     }
 }
 
-// Group buckets by their lengths so the threads of a warp finish together.
-// Issue large buckets first to avoid a long tail in the last blocks.
 template <bool scatter>
 __global__ void rank_buckets(const unsigned *ends, unsigned *lengths, unsigned *order, int rows,
                              unsigned shards) {
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     unsigned len = ends[i] - ((i & (rows - 1)) ? ends[i - 1] : 0);
-    // Spread equal lengths across independent counters to reduce contention.
-    // Saturation only affects issue order. update() reads the full length.
     unsigned key = 1023 - min(len, 1024u / shards - 1) * shards - (i & (shards - 1));
     unsigned pos = atomicAdd(lengths + key, 1u);
     if (scatter)
@@ -107,7 +96,7 @@ __global__ void update(Stored *buckets, const Point *points, const unsigned *ids
     }
     buckets[x] = sum;
 }
-} // namespace streaming
+}
 
 static void check_async(cudaError_t status) {
     if (status != cudaSuccess)

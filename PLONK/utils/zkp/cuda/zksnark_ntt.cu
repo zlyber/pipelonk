@@ -2,8 +2,6 @@
 #include "zksnark_ntt/ntt_kernel/ntt.cuh"
 #include "zksnark_ntt/parameters/parameters.cuh"
 namespace cuda{
-  // temporarily set device_id to 0, set InputOutputOrder to NN
-  // TODO: optimize memory copy for inout data
   template<typename T>
   static void params_zkp_template(
     T* self,
@@ -24,8 +22,8 @@ namespace cuda{
   auto S3 = 64 * 64 + 4096 * 64 + 128 * 128 + 256 * 256 + 512 * 512;
   auto S4 = domain_size + 1;
 
-  auto double_roots = 2 * S4; // forward and inverse
-  auto double_group_gen = 2; // group generator and inverse group generator
+  auto double_roots = 2 * S4;
+  auto double_group_gen = 2;
 
   SyncedMemory local_params((double_group_gen + double_roots) * fr_LIMBS * sizeof(uint64_t));
   SyncedMemory params((S1 + S2 + S3 + S4) * fr_LIMBS * sizeof(uint64_t));
@@ -557,7 +555,6 @@ namespace cuda{
       CUDA_CHECK(cudaGetLastError());
   }
 
-
   template<typename T>
   static void ntt_zkp_coset_step1(
       T* self,
@@ -643,7 +640,6 @@ namespace cuda{
   CUDA_CHECK(cudaGetLastError());
   }
 
-
   template<typename T>
   static void ntt_zkp_coset_step2(
       T* self,
@@ -656,7 +652,6 @@ namespace cuda{
       cudaStream_t stream = (cudaStream_t)0) {
     auto len = numel / fr_LIMBS;
     uint32_t lg_chunk_size = log2(len);
-    // assert(len == 1 << lg_domain_size);
     auto L1 = WINDOW_NUM * WINDOW_SIZE;
     auto L2 = 2 * L1;
     auto L3 = L2 + (32 + 64 + 128 + 256 + 512);
@@ -699,7 +694,6 @@ namespace cuda{
       cudaStream_t stream = (cudaStream_t)0) {
     auto len = numel / fr_LIMBS;
     uint32_t lg_chunk_size = log2(len);
-    // assert(len == 1 << lg_domain_size);
     auto L1 = WINDOW_NUM * WINDOW_SIZE;
     auto L2 = 2 * L1;
     auto L3 = L2 + (32 + 64 + 128 + 256 + 512);
@@ -743,7 +737,6 @@ namespace cuda{
       cudaStream_t stream = (cudaStream_t)0) {
     auto len = numel / fr_LIMBS;
     uint32_t lg_chunk_size = log2(len);
-    // assert(len == 1 << lg_domain_size);
     auto L1 = WINDOW_NUM * WINDOW_SIZE;
     auto L2 = 2 * L1;
     auto L3 = L2 + (32 + 64 + 128 + 256 + 512);
@@ -784,7 +777,6 @@ namespace cuda{
       cudaStream_t stream = (cudaStream_t)0) {
     auto len = numel / fr_LIMBS;
     uint32_t lg_chunk_size = log2(len);
-    // assert(len == 1 << lg_domain_size);
     auto L1 = WINDOW_NUM * WINDOW_SIZE;
     auto L2 = 2 * L1;
     auto L3 = L2 + (32 + 64 + 128 + 256 + 512);

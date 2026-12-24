@@ -1,8 +1,6 @@
 #pragma once
 #include "runtime.cuh"
 
-// Windowed powers for omega_(8N), the coset generator, and their inverses.
-// Tables are read-only for all streams. Exponents here are < 2^29.
 struct Pow {
     D *d;
     __device__ D get(unsigned i) const { return d[i & 32767] * d[32768 + (i >> 15)]; }
@@ -50,8 +48,6 @@ __device__ inline unsigned tid() {
     return blockIdx.x * blockDim.x + threadIdx.x;
 }
 
-// Split i = u*B+v, frequency = k+H*s. The column transform is H points.
-// Each of the eight disjoint cosets of H_N needs only N elements.
 __global__ void columns(D *dst, const D *src, int h, int b, Domain d, int coset) {
     unsigned i = tid(), u = i / b, v = i % b;
     D x = src[i];
@@ -66,7 +62,6 @@ __global__ void twist(D *out, const D *col, int h, int b, Domain d, bool coset) 
         x *= (coset ? d.w : d.wi).get(k * v * 8);
     out[i] = x;
 }
-// Independent short radix-2 transforms. A CTA handles multiple small rows.
 template <bool inverse>
 __global__ void rows_fft(D *out, const D *in, int logK, int rows, int start, Domain dom,
                          const D *scale, bool natural) {

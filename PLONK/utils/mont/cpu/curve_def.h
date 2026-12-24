@@ -13,4 +13,4 @@ namespace cpu{
     
     template <typename T>
     int num_uint64(T* a) { return (T::bit_length() + 63)/64;}
-}//namespace::cpu
+}

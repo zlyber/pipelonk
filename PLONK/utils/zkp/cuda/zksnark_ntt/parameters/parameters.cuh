@@ -3,7 +3,6 @@
 #include <cuda_runtime.h>
 #include <assert.h>
 
-// kernels for gen twiddles
 template <typename fr_t>
 __global__ void generate_partial_twiddles(
     fr_t* roots,
@@ -129,8 +128,6 @@ __launch_bounds__(512) __global__ void generate_radixX_twiddles_X(
   }
 }
 
-
-// General template (undefined)
 template <typename T>
 struct NTTHyperParam;
 

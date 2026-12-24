@@ -19,7 +19,6 @@ static std::string proof_id(Example &v) {
     return out.str();
 }
 
-// Run a Table 2 configuration. Only Example::prove() contributes to the median.
 static void benchmark(const Plan &plan, int reps, const std::vector<Affine> &key,
                       const std::vector<F> &input, const unsigned char *digest,
                       std::string &reference) {

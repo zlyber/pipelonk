@@ -42,8 +42,6 @@ __device__ __forceinline__ void get_intermediate_roots(
   }
 }
 
-// Permutes the data in an array such that data[i] = data[bit_reverse(i)]
-// and data[bit_reverse(i)] = data[i]
 template <typename fr_t>
 __launch_bounds__(1024) __global__ void bit_rev_permutation(
     fr_t* d_out,
@@ -67,7 +65,6 @@ __launch_bounds__(1024) __global__ void bit_rev_permutation_aux(
     uint32_t lg_domain_size) {
   extern __shared__ char shmem[];
   auto exchange = reinterpret_cast<fr_t*>(shmem);
-  // extern __shared__ fr_t exchange[];
   fr_t(*xchg)[8][8] = reinterpret_cast<decltype(xchg)>(exchange);
 
   index_t step = (index_t)1 << (lg_domain_size - 3);
@@ -178,8 +175,6 @@ __launch_bounds__(1024) __global__ void LDE_spread_distribute_powers(
 
     fr_t r = in[idx];
 
-    // TODO: winterfell does not shift by lg_blowup - need to resolve
-    // discrepency with Polygon
 #ifdef HERMEZ
     index_t pow = bit_rev(idx, lg_domain_size + lg_blowup);
 #else

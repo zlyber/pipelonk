@@ -109,4 +109,4 @@ SyncedMemory vb_challenge, int64_t SBOX_ALPHA, cudaStream_t stream)
 
         return gate_contributions;
 }
-}//namespace::cuda
+}

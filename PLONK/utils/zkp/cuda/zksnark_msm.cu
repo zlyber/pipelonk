@@ -25,7 +25,7 @@ static void mult_pippenger_inf(
       using bucket_h = bucket_t::mem_t;
       using affine_t = bucket_t::affine_t;
       auto npoints = numel / (fq_LIMBS * 2);
-      auto ffi_affine_sz = sizeof(affine_t); // affine mode (X,Y)
+      auto ffi_affine_sz = sizeof(affine_t);
       auto bucket_ptr = reinterpret_cast<bucket_h*>(workspace);
       auto temp_ptr = reinterpret_cast<uint8_t*>(workspace + blob_u64);
       auto self_ptr = reinterpret_cast<bucket_t*>(self);
@@ -139,7 +139,6 @@ static void mult_pippenger_inf(
     uint64_t npoints,
     cudaStream_t stream) {
   auto wbits = 17;
-  // auto npoints = points.size() / (fq_LIMBS * 2 * sizeof(uint64_t));
   if (npoints > 192) {
     wbits = ::std::min(lg2(npoints + npoints / 2) - 8, 18);
     if (wbits < 10)
@@ -172,4 +171,4 @@ static void mult_pippenger_inf(
                     reinterpret_cast<uint64_t*>(workspace_gpu), smcount, blob_u64, numel, stream);
 
 }
-}//namespace::cuda
+}

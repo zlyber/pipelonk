@@ -33,7 +33,6 @@ void bit_rev(fr_t* d_out, const fr_t* d_inp, uint32_t lg_domain_size, cudaStream
         stream>>>(d_out, d_inp, lg_domain_size);
 }
 
-
 template <typename fr_t>
 void LDE_powers(
     fr_t* inout,
@@ -81,7 +80,6 @@ void LDE_powers_chunk(
   }
 }
 
-
 template <typename fr_t>
 void LDE_powers_and_pad(
     fr_t* in,
@@ -123,9 +121,6 @@ void NTT_internal(
     Direction direction,
     cudaStream_t stream = (cudaStream_t)0,
     bool coset_ext_pow = false) {
-  // Pick an NTT algorithm based on the input order and the desired output
-  // order of the data. In certain cases, bit reversal can be avoided which
-  // results in a considerable performance gain.
 
   const bool intt = direction == Direction::inverse;
   bool bitrev;
@@ -164,7 +159,6 @@ void NTT_internal(
       Domain_size_inverse,
       stream);
 
-
   if (order == InputOutputOrder::RR)
     bit_rev(d_inout, d_inout, lg_domain_size, stream);
 }
@@ -178,9 +172,6 @@ void NTT_bitrev(
     Direction direction,
     cudaStream_t stream,
     bool coset_ext_pow = false) {
-  // Pick an NTT algorithm based on the input order and the desired output
-  // order of the data. In certain cases, bit reversal can be avoided which
-  // results in a considerable performance gain.
 
   const bool intt = direction == Direction::inverse;
   bool bitrev;
@@ -225,9 +216,6 @@ void NTT_LDE_init(
     Direction direction,
     cudaStream_t stream,
     bool coset_ext_pow = false) {
-  // Pick an NTT algorithm based on the input order and the desired output
-  // order of the data. In certain cases, bit reversal can be avoided which
-  // results in a considerable performance gain.
 
   const bool intt = direction == Direction::inverse;
   bool bitrev;
@@ -279,7 +267,6 @@ void NTT_LDE_init(
       coset_ext_pow);
 }
 
-
 template <typename fr_t>
 void NTT_LDE_step1(
     fr_t* d_inout,
@@ -296,15 +283,10 @@ void NTT_LDE_step1(
     Direction direction,
     cudaStream_t stream = (cudaStream_t)0,
     bool coset_ext_pow = false) {
-  // Pick an NTT algorithm based on the input order and the desired output
-  // order of the data. In certain cases, bit reversal can be avoided which
-  // results in a considerable performance gain.
 
   const bool intt = direction == Direction::inverse;
   bit_rev(d_inout, d_inout, lg_chunk_size, stream);
   CUDA_CHECK(cudaGetLastError());
-  // int step = lg_chunk_size / 2;
-  // int rem = lg_chunk_size % 2;
   int step = lg_domain_size / 3;
   int rem = lg_domain_size % 3;
   LDE_powers_chunk(
@@ -368,9 +350,6 @@ void NTT_LDE_init_and_step1(
     Direction direction,
     cudaStream_t stream,
     bool coset_ext_pow = false) {
-  // Pick an NTT algorithm based on the input order and the desired output
-  // order of the data. In certain cases, bit reversal can be avoided which
-  // results in a considerable performance gain.
 
   const bool intt = direction == Direction::inverse;
   bool bitrev;
@@ -378,7 +357,6 @@ void NTT_LDE_init_and_step1(
 
   switch (order) {
     case InputOutputOrder::NN:
-      // bit_rev(d_in, d_in, lg_chunk_size, stream);
       bitrev = true;
       algorithm = Algorithm::CT;
       break;
@@ -415,8 +393,6 @@ void NTT_LDE_init_and_step1(
   int step = lg_domain_size / 3;
   int rem = lg_domain_size % 3;
 
-  // int step = 8;
-  // int rem = 8;
   CTkernel_(
       step,
       d_out,
@@ -465,15 +441,11 @@ void NTT_LDE_step2(
     Direction direction,
     cudaStream_t stream = (cudaStream_t)0,
     bool coset_ext_pow = false) {
-  // Pick an NTT algorithm based on the input order and the desired output
-  // order of the data. In certain cases, bit reversal can be avoided which
-  // results in a considerable performance gain.
 
   const bool intt = direction == Direction::inverse;
   bool bitrev = true;
 
   bit_rev(d_inout, d_inout, lg_chunk_size, stream);
-  // 20 < lg_domain_size < 30
   int step = lg_domain_size / 3;
   int rem = lg_domain_size % 3;
   
@@ -493,7 +465,6 @@ void NTT_LDE_step2(
     stream);
   }
 
-
 template <typename fr_t>
 void NTT_LDE_step3(
     fr_t* d_in,
@@ -512,14 +483,10 @@ void NTT_LDE_step3(
     Direction direction,
     cudaStream_t stream = (cudaStream_t)0,
     bool coset_ext_pow = false) {
-  // Pick an NTT algorithm based on the input order and the desired output
-  // order of the data. In certain cases, bit reversal can be avoided which
-  // results in a considerable performance gain.
 
   const bool intt = direction == Direction::inverse;
   bool bitrev = true;
 
-  // 20 < lg_domain_size < 30
   int step = lg_domain_size / 3;
   int rem = lg_domain_size % 3;
       
@@ -843,8 +810,6 @@ void ntt_kcolumn_step1(
   uint32_t* d_map = nullptr;
   int step = lg_domain_size / 3;
   int rem = lg_domain_size % 3;
-  // int step = (i_size +k) / 2;
-  // int rem = (i_size +k) % 2;
   bit_rev(inout, inout, i_size + k, stream);
 
   CTkernel(

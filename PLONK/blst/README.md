@@ -1,4 +1,3 @@
-# EC Arithmetic Library for pyZKP
+# blst
 
-## Introduction
-This library provides efficient and secure Elliptic Curve (EC) arithmetic operations optimized for Zero-Knowledge Proofs (ZKPs) in Python, specifically designed for the `pyZKP` framework. It includes advanced features to handle relocation issues, ensuring consistent and reliable performance across various environments.
+Pipelonk uses [blst](https://github.com/supranational/blst) for BLS12-381 arithmetic on the CPU. The operator benchmarks link the assembly routines through [CMake](CMakeLists.txt). The [end-to-end benchmark](../../E2E/CMakeLists.txt) also compiles `src/server.c` for group operations and pairing checks.
