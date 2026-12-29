@@ -2,7 +2,7 @@
 #include <cstdint>
 #include "caffe/interface.hpp"
 #include "PLONK/utils/function.cuh"
-#include "PLONK/utils/zkp/cuda/zksnark_ntt/ntt_kernel/ntt.cuh"
+#include "segmented_ntt.cuh"
 #include <thread>
 #include <atomic>
 #include <cmath>
@@ -644,89 +644,7 @@ void scatter_stage_output_chunk_parallel(fr* dst,
     });
 }
 
-__global__ void scatter_stage_kernel(uint64_t* dst,
-                                     const uint64_t* src,
-                                     uint64_t chunk,
-                                     uint64_t chunk_elems,
-                                     int stage,
-                                     int iterations) {
-    uint64_t local_tid = blockIdx.x * uint64_t(blockDim.x) + threadIdx.x;
-    const uint64_t threads_per_chunk = chunk_elems / 2;
-    if (local_tid >= threads_per_chunk) {
-        return;
-    }
-
-    const uint64_t global_tid = chunk * threads_per_chunk + local_tid;
-    const uint64_t out_ntt_size = uint64_t{1} << (stage + iterations - 1);
-    const uint64_t inp_ntt_size = uint64_t{1} << stage;
-    const uint64_t thread_ntt_pos = (global_tid & (out_ntt_size - 1)) >> (iterations - 1);
-
-    uint64_t global0 = global_tid & ~(out_ntt_size - 1);
-    global0 += (global_tid << stage) & (out_ntt_size - 1);
-    global0 = global0 * 2 + thread_ntt_pos;
-    uint64_t global1 = global0 + inp_ntt_size;
-
-    const uint64_t local_out_ntt_size = uint64_t{1} << (iterations - 1);
-    const uint64_t local_thread_ntt_pos = (local_tid & (local_out_ntt_size - 1)) >> (iterations - 1);
-
-    uint64_t local0 = local_tid & ~(local_out_ntt_size - 1);
-    local0 += local_tid & (local_out_ntt_size - 1);
-    local0 = local0 * 2 + local_thread_ntt_pos;
-    uint64_t local1 = local0 + 1;
-
-    uint64_t mask = ((uint64_t{1} << (stage + iterations)) - (uint64_t{1} << stage));
-    uint64_t rotw0 = global0 & mask;
-    rotw0 = (rotw0 >> 1) | (rotw0 << (iterations - 1));
-    uint64_t out0 = ((global0 & ~mask) | (rotw0 & mask)) - chunk * chunk_elems;
-
-    uint64_t rotw1 = global1 & mask;
-    rotw1 = (rotw1 >> 1) | (rotw1 << (iterations - 1));
-    uint64_t out1 = ((global1 & ~mask) | (rotw1 & mask)) - chunk * chunk_elems;
-
-    const uint64_t src0 = local0 * 4;
-    const uint64_t src1 = local1 * 4;
-    const uint64_t dst0 = out0 * 4;
-    const uint64_t dst1 = out1 * 4;
-
-    dst[dst0] = src[src0];
-    dst[dst0 + 1] = src[src0 + 1];
-    dst[dst0 + 2] = src[src0 + 2];
-    dst[dst0 + 3] = src[src0 + 3];
-
-    dst[dst1] = src[src1];
-    dst[dst1 + 1] = src[src1 + 1];
-    dst[dst1 + 2] = src[src1 + 2];
-    dst[dst1 + 3] = src[src1 + 3];
-}
-
-template <int tile_dim>
-__global__ void pack_final_stage_rows_kernel(ulonglong4* dst,
-                                             const ulonglong4* src,
-                                             uint64_t rows_half,
-                                             uint64_t cols_per_chunk) {
-    __shared__ ulonglong4 tile[tile_dim][tile_dim + 1];
-
-    const uint64_t col_tile = blockIdx.x * uint64_t{tile_dim};
-    const uint64_t row_tile = blockIdx.y * uint64_t{tile_dim};
-    const uint64_t half = blockIdx.z;
-
-    const uint64_t read_col = col_tile + threadIdx.y;
-    const uint64_t read_row = row_tile + threadIdx.x;
-    if (read_col < cols_per_chunk && read_row < rows_half) {
-        const uint64_t src_idx = (read_col * rows_half + read_row) * 2 + half;
-        tile[threadIdx.y][threadIdx.x] = src[src_idx];
-    }
-    __syncthreads();
-
-    const uint64_t write_col = col_tile + threadIdx.x;
-    const uint64_t write_row = row_tile + threadIdx.y;
-    if (write_col < cols_per_chunk && write_row < rows_half) {
-        const uint64_t dst_idx = (half * rows_half + write_row) * cols_per_chunk + write_col;
-        dst[dst_idx] = tile[threadIdx.x][threadIdx.y];
-    }
-}
-
-bool should_use_gpu_final_pack(uint64_t chunk_elems,
+bool can_write_final_rows(uint64_t chunk_elems,
                                int stage,
                                int iterations,
                                int lg_N) {
@@ -737,133 +655,13 @@ bool should_use_gpu_final_pack(uint64_t chunk_elems,
     return chunk_elems * sizeof(cpu::BLS12_381_Fr_G1) >= threshold_bytes;
 }
 
-void launch_pack_final_stage_rows(void* packed,
-                                  const void* stage_output,
-                                  uint64_t rows_half,
-                                  uint64_t cols_per_chunk,
-                                  cudaStream_t stream) {
-    constexpr int tile_dim = 16;
-    const dim3 block(tile_dim, tile_dim);
-    const dim3 grid(static_cast<unsigned int>((cols_per_chunk + tile_dim - 1) / tile_dim),
-                    static_cast<unsigned int>((rows_half + tile_dim - 1) / tile_dim),
-                    2);
-    pack_final_stage_rows_kernel<tile_dim>
-        <<<grid, block, 0, stream>>>(
-            reinterpret_cast<ulonglong4*>(packed),
-            reinterpret_cast<const ulonglong4*>(stage_output),
-            rows_half,
-            cols_per_chunk);
-    CUDA_CHECK(cudaGetLastError());
-}
-
-__global__ void transition_stage_kernel(uint64_t* dst,
-                                        const uint64_t* src,
-                                        uint64_t chunk,
-                                        uint64_t chunk_elems,
-                                        int prev_stage,
-                                        int prev_iterations,
-                                        int next_stage,
-                                        int next_iterations) {
-    uint64_t local_tid = blockIdx.x * uint64_t(blockDim.x) + threadIdx.x;
-    const uint64_t threads_per_chunk = chunk_elems / 2;
-    if (local_tid >= threads_per_chunk) {
-        return;
-    }
-
-    const uint64_t global_tid = chunk * threads_per_chunk + local_tid;
-    const uint64_t out_ntt_size = uint64_t{1} << (next_stage + next_iterations - 1);
-    const uint64_t inp_ntt_size = uint64_t{1} << next_stage;
-    const uint64_t thread_ntt_pos = (global_tid & (out_ntt_size - 1)) >> (next_iterations - 1);
-
-    uint64_t global0 = global_tid & ~(out_ntt_size - 1);
-    global0 += (global_tid << next_stage) & (out_ntt_size - 1);
-    global0 = global0 * 2 + thread_ntt_pos;
-    uint64_t global1 = global0 + inp_ntt_size;
-
-    const uint64_t local_out_ntt_size = uint64_t{1} << (next_iterations - 1);
-    const uint64_t local_thread_ntt_pos = (local_tid & (local_out_ntt_size - 1)) >> (next_iterations - 1);
-
-    uint64_t local0 = local_tid & ~(local_out_ntt_size - 1);
-    local0 += local_tid & (local_out_ntt_size - 1);
-    local0 = local0 * 2 + local_thread_ntt_pos;
-    uint64_t local1 = local0 + 1;
-
-    uint64_t mask = ((uint64_t{1} << (prev_stage + prev_iterations)) - (uint64_t{1} << prev_stage));
-    uint64_t rotw0 = global0 & mask;
-    rotw0 = ((rotw0 << 1) | (rotw0 >> (prev_iterations - 1))) & mask;
-    uint64_t src0 = ((global0 & ~mask) | rotw0) - chunk * chunk_elems;
-
-    uint64_t rotw1 = global1 & mask;
-    rotw1 = ((rotw1 << 1) | (rotw1 >> (prev_iterations - 1))) & mask;
-    uint64_t src1 = ((global1 & ~mask) | rotw1) - chunk * chunk_elems;
-
-    const uint64_t src_word0 = src0 * 4;
-    const uint64_t src_word1 = src1 * 4;
-    const uint64_t dst_word0 = local0 * 4;
-    const uint64_t dst_word1 = local1 * 4;
-
-    dst[dst_word0] = src[src_word0];
-    dst[dst_word0 + 1] = src[src_word0 + 1];
-    dst[dst_word0 + 2] = src[src_word0 + 2];
-    dst[dst_word0 + 3] = src[src_word0 + 3];
-
-    dst[dst_word1] = src[src_word1];
-    dst[dst_word1 + 1] = src[src_word1 + 1];
-    dst[dst_word1 + 2] = src[src_word1 + 2];
-    dst[dst_word1 + 3] = src[src_word1 + 3];
-}
-
-void launch_scatter_stage(void* dst,
-                          const void* src,
-                          uint64_t chunk,
-                          uint64_t chunk_elems,
-                          int stage,
-                          int iterations,
-                          cudaStream_t stream) {
-    const int block = 256;
-    const uint64_t threads = chunk_elems / 2;
-    const int grid = static_cast<int>((threads + block - 1) / block);
-    scatter_stage_kernel<<<grid, block, 0, stream>>>(
-        reinterpret_cast<uint64_t*>(dst),
-        reinterpret_cast<const uint64_t*>(src),
-        chunk,
-        chunk_elems,
-        stage,
-        iterations);
-}
-
-void launch_transition_stage(void* dst,
-                             const void* src,
-                             uint64_t chunk,
-                             uint64_t chunk_elems,
-                             int prev_stage,
-                             int prev_iterations,
-                             int next_stage,
-                             int next_iterations,
-                             cudaStream_t stream) {
-    const int block = 256;
-    const uint64_t threads = chunk_elems / 2;
-    const int grid = static_cast<int>((threads + block - 1) / block);
-    transition_stage_kernel<<<grid, block, 0, stream>>>(
-        reinterpret_cast<uint64_t*>(dst),
-        reinterpret_cast<const uint64_t*>(src),
-        chunk,
-        chunk_elems,
-        prev_stage,
-        prev_iterations,
-        next_stage,
-        next_iterations);
-}
-
 struct FirstPassWorkspace {
     static constexpr int pipeline_slots = 2;
 
     explicit FirstPassWorkspace(size_t chunk_bytes) {
         for (int slot = 0; slot < pipeline_slots; ++slot) {
             d_buffers[slot] = SyncedMemory(chunk_bytes);
-            d_scratch[slot] = SyncedMemory(chunk_bytes);
             d_ptrs[slot] = d_buffers[slot].mutable_gpu_data();
-            scratch_ptrs[slot] = d_scratch[slot].mutable_gpu_data();
             cudaStreamCreate(&streams[slot]);
             cudaEventCreateWithFlags(&done[slot], cudaEventDisableTiming);
         }
@@ -880,9 +678,7 @@ struct FirstPassWorkspace {
     FirstPassWorkspace& operator=(const FirstPassWorkspace&) = delete;
 
     SyncedMemory d_buffers[pipeline_slots];
-    SyncedMemory d_scratch[pipeline_slots];
     void* d_ptrs[pipeline_slots] = {};
-    void* scratch_ptrs[pipeline_slots] = {};
     cudaStream_t streams[pipeline_slots] = {};
     cudaEvent_t done[pipeline_slots] = {};
 };
@@ -953,7 +749,6 @@ void run_first_ntt_pass(cpu::BLS12_381_Fr_G1* stage_in,
                         uint64_t chunk_elems,
                         uint64_t chunk_count,
                         int first_iterations,
-                        int lg_N,
                         Ntt ntt,
                         FirstPassWorkspace& workspace) {
     constexpr int pipeline_slots = FirstPassWorkspace::pipeline_slots;
@@ -971,16 +766,8 @@ void run_first_ntt_pass(cpu::BLS12_381_Fr_G1* stage_in,
                         chunk_bytes, cudaMemcpyHostToDevice, workspace.streams[slot]);
         const int first_step = first_iterations / 2;
         const int second_step = first_iterations - first_step;
-        ntt.stage_no_rotate(workspace.d_buffers[slot], lg_N, first_step, 0, chunk,
-                            workspace.streams[slot]);
-        launch_transition_stage(workspace.scratch_ptrs[slot], workspace.d_ptrs[slot],
-                                chunk, chunk_elems, 0, first_step,
-                                first_step, second_step, workspace.streams[slot]);
-        ntt.stage_no_rotate(workspace.d_scratch[slot], lg_N, second_step, first_step,
-                            chunk, workspace.streams[slot]);
-        launch_scatter_stage(workspace.d_ptrs[slot], workspace.scratch_ptrs[slot],
-                             chunk, chunk_elems, first_step, second_step,
-                             workspace.streams[slot]);
+        segmented::Transform(ntt).columns(workspace.d_ptrs[slot], chunk_elems,
+                                           first_step, second_step, workspace.streams[slot]);
         cudaMemcpyAsync(out_bytes + chunk * chunk_bytes, workspace.d_ptrs[slot],
                         chunk_bytes, cudaMemcpyDeviceToHost, workspace.streams[slot]);
         cudaEventRecord(workspace.done[slot], workspace.streams[slot]);
@@ -1004,13 +791,12 @@ void run_second_ntt_pass_async_scatter(cpu::BLS12_381_Fr_G1* stage_in,
                                        const StageIndexMap* stage_map = nullptr) {
     const int pipeline_slots = workspace.pipeline_slots;
     const size_t chunk_bytes = chunk_elems * sizeof(cpu::BLS12_381_Fr_G1);
-    const bool use_gpu_final_pack =
-        should_use_gpu_final_pack(chunk_elems, stage, iterations, lg_N);
-    const uint64_t final_rows_half = uint64_t{1} << (iterations - 1);
+    const bool direct_rows =
+        can_write_final_rows(chunk_elems, stage, iterations, lg_N);
     const uint64_t final_rows = uint64_t{1} << iterations;
     const uint64_t final_cols = uint64_t{1} << stage;
     const uint64_t final_cols_per_chunk =
-        use_gpu_final_pack ? (chunk_elems / 2) / final_rows_half : 0;
+        direct_rows ? chunk_elems / final_rows : 0;
     const size_t field_bytes = sizeof(cpu::BLS12_381_Fr_G1);
     const int scatter_threads = configured_scatter_threads(num_threads);
 
@@ -1028,7 +814,7 @@ void run_second_ntt_pass_async_scatter(cpu::BLS12_381_Fr_G1* stage_in,
     const bool use_map = stage_map != nullptr &&
                          stage_map->matches(chunk_elems, chunk_count, stage, iterations);
 
-    if (use_gpu_final_pack) {
+    if (direct_rows) {
         cudaStream_t stream = workspace.streams[0];
         cudaEvent_t done_event = workspace.done[0];
         auto gather_chunk = [&](uint64_t chunk, int h_slot) {
@@ -1050,12 +836,8 @@ void run_second_ntt_pass_async_scatter(cpu::BLS12_381_Fr_G1* stage_in,
             const int next_h_slot = 1 - h_slot;
             cudaMemcpyAsync(workspace.d_ptrs[0], workspace.h_in_ptrs[h_slot], chunk_bytes,
                             cudaMemcpyHostToDevice, stream);
-            ntt.stage_no_rotate(workspace.d_buffers[0], lg_N, iterations, stage, chunk, stream);
-            launch_pack_final_stage_rows(workspace.d_ptrs[1],
-                                         workspace.d_ptrs[0],
-                                         final_rows_half,
-                                         final_cols_per_chunk,
-                                         stream);
+            segmented::Transform(ntt).rows(workspace.d_ptrs[0], workspace.d_ptrs[1],
+                                           chunk_elems, lg_N, stage, iterations, chunk, stream);
             const uint64_t col_begin = chunk * final_cols_per_chunk;
             cudaMemcpy2DAsync(output + col_begin,
                               final_cols * field_bytes,
@@ -1195,7 +977,8 @@ void our_ntt(SyncedMemory input,
              int step1_thread,
              int step2_thread,
              Ntt ntt,
-             const StageIndexMap* second_stage_map = nullptr)
+             const StageIndexMap* second_stage_map,
+             const uint32_t* step1_map)
 {
     (void)lg_j;
     uint64_t N = uint64_t{1} << lg_N;
@@ -1217,20 +1000,19 @@ void our_ntt(SyncedMemory input,
                   << second_iterations << " bits; expected <= 10" << std::endl;
         std::exit(1);
     }
-    uint32_t* step1_map = new uint32_t[N];
-    calculate_map1(step1_map, lg_N);
 
     const size_t chunk_bytes = chunk_elems * sizeof(cpu::BLS12_381_Fr_G1);
+    CpuThreadPool bitrev_pool(step1_thread);
     FirstPassWorkspace first_workspace(chunk_bytes);
-    const bool use_gpu_final_pack =
-        should_use_gpu_final_pack(chunk_elems, lg_i, second_iterations, lg_N);
+    const bool direct_rows =
+        can_write_final_rows(chunk_elems, lg_i, second_iterations, lg_N);
     const int second_pipeline_slots = configured_second_pipeline_slots();
     const int scatter_threads = configured_scatter_threads(step2_thread);
     SecondPassWorkspace second_workspace(chunk_bytes,
                                          second_pipeline_slots,
                                          step2_thread,
                                          scatter_threads,
-                                         !use_gpu_final_pack,
+                                         !direct_rows,
                                          first_workspace);
 
     cudaEvent_t start, stop;
@@ -1239,9 +1021,15 @@ void our_ntt(SyncedMemory input,
     cudaDeviceSynchronize();
     cudaEventRecord(start, 0);
 
-    bit_rev_step1_parallel(stage1_in_cpu, input_cpu, step1_map, lg_N, step1_thread, 0);
+    bitrev_pool.parallel_for(N / 2, [&](uint64_t begin, uint64_t end) {
+        for (uint64_t i = begin; i < end; ++i) {
+            const uint64_t dst = step1_map[i];
+            stage1_in_cpu[dst] = input_cpu[i];
+            stage1_in_cpu[dst + 1] = input_cpu[i + N / 2];
+        }
+    });
     run_first_ntt_pass(stage1_in_cpu, stage1_out_cpu,
-                       chunk_elems, chunk_count, lg_i, lg_N, ntt, first_workspace);
+                       chunk_elems, chunk_count, lg_i, ntt, first_workspace);
     run_second_ntt_pass_async_scatter(stage1_out_cpu, input_cpu, chunk_elems, chunk_count,
                                       lg_i, second_iterations, lg_N, step2_thread, ntt,
                                       second_workspace, second_stage_map);
@@ -1257,7 +1045,6 @@ void our_ntt(SyncedMemory input,
 
     cudaEventDestroy(start);
     cudaEventDestroy(stop);
-    delete[] step1_map;
 }
 
 void standard4_ntt(SyncedMemory input,
@@ -1381,7 +1168,8 @@ int step1_threads_default() {
 struct NttScaleConfig {
     int lg_N;
     int lg_i;
-    int ours_lg_k;
+    int ours_check_lg_k;
+    int baseline_check_lg_k;
     int baseline_lg_k_begin;
     int baseline_lg_k_end;
     int reps;
@@ -1392,11 +1180,11 @@ struct NttScaleConfig {
 NttScaleConfig ntt_scale_config(int lg_N) {
     switch (lg_N) {
     case 22:
-        return {22, 12, 6, 2, 9, 3, StageMapPolicy::automatic, "../../input.bin"};
+        return {22, 12, 6, 6, 2, 9, 3, StageMapPolicy::automatic, "../../input.bin"};
     case 24:
-        return {24, 14, 4, 1, 8, 3, StageMapPolicy::automatic, "../../input-24.bin"};
+        return {24, 14, 5, 4, 1, 8, 3, StageMapPolicy::automatic, "../../input-24.bin"};
     case 26:
-        return {26, 16, 2, 0, 7, 3, StageMapPolicy::disabled, "../../input-26.bin"};
+        return {26, 16, 3, 2, 0, 7, 3, StageMapPolicy::disabled, "../../input-26.bin"};
     default:
         std::cerr << "Unsupported lg_N = " << lg_N
                   << ". Supported NTT test scales are 22, 24, and 26." << std::endl;
@@ -1513,8 +1301,10 @@ int run_check(int lg_k,
         second_stage_map_ptr = &second_stage_map;
     }
 
+    std::vector<uint32_t> step1_map(N);
+    calculate_map1(step1_map.data(), lg_N);
     our_ntt(ours_input, lg_N, lg_i, lg_j, lg_k,
-            step1_thread, step2_thread, ntt, second_stage_map_ptr);
+            step1_thread, step2_thread, ntt, second_stage_map_ptr, step1_map.data());
     cudaDeviceSynchronize();
     ours_input.mutable_cpu_data();
 
@@ -1565,6 +1355,8 @@ int run_our_benchmark(int lg_N,
     Ntt ntt(32);
     SyncedMemory input(N * 32);
     void* input_ptr = input.mutable_cpu_data();
+    std::vector<uint32_t> step1_map(N);
+    calculate_map1(step1_map.data(), lg_N);
     for (int lg_k = lg_k_begin; lg_k <= lg_k_end; ++lg_k) {
         int step2_thread = step2_threads_for_lg_k(lg_k, lg_N);
         const size_t chunk_bytes = chunk_bytes_for(lg_i, lg_k);
@@ -1590,7 +1382,7 @@ int run_our_benchmark(int lg_N,
             read_file(file_path, input_ptr);
             std::cout << "[our_ntt] run " << (rep + 1) << "/" << reps << std::endl;
             our_ntt(input, lg_N, lg_i, lg_j, lg_k,
-                    step1_thread, step2_thread, ntt, second_stage_map_ptr);
+                    step1_thread, step2_thread, ntt, second_stage_map_ptr, step1_map.data());
         }
     }
 
@@ -1633,19 +1425,20 @@ int run_standard4_benchmark(int lg_N,
 
 int run_configured_our_check(int lg_N) {
     const NttScaleConfig cfg = ntt_scale_config(lg_N);
-    return run_check(cfg.ours_lg_k, cfg.lg_N, cfg.input_file, cfg.lg_i,
+    return run_check(cfg.ours_check_lg_k, cfg.lg_N, cfg.input_file, cfg.lg_i,
                      cfg.map_policy);
 }
 
 int run_configured_baseline_check(int lg_N) {
     const NttScaleConfig cfg = ntt_scale_config(lg_N);
-    return run_standard4_check(cfg.ours_lg_k, cfg.lg_N, cfg.input_file, cfg.lg_i);
+    return run_standard4_check(cfg.baseline_check_lg_k, cfg.lg_N, cfg.input_file, cfg.lg_i);
 }
 
-int run_configured_our_benchmark(int lg_N) {
+int run_configured_our_benchmark(int lg_N, int reps = 0) {
     const NttScaleConfig cfg = ntt_scale_config(lg_N);
-    return run_our_benchmark(cfg.lg_N, cfg.lg_i, cfg.ours_lg_k, cfg.ours_lg_k,
-                             cfg.reps, cfg.input_file, cfg.map_policy);
+    return run_our_benchmark(cfg.lg_N, cfg.lg_i,
+                             cfg.baseline_lg_k_begin, cfg.baseline_lg_k_end,
+                             reps > 0 ? reps : cfg.reps, cfg.input_file, cfg.map_policy);
 }
 
 int run_configured_baseline_benchmark(int lg_N) {
@@ -1703,12 +1496,7 @@ int main(int argc, char** argv) {
     if (command == "--bench-sweep") {
         int lg_N = argc >= 3 ? std::atoi(argv[2]) : 22;
         int reps = argc >= 4 ? std::atoi(argv[3]) : 1;
-        const NttScaleConfig cfg = ntt_scale_config(lg_N);
-        return run_our_benchmark(cfg.lg_N, cfg.lg_i,
-                                 cfg.baseline_lg_k_begin,
-                                 cfg.baseline_lg_k_end,
-                                 reps,
-                                 cfg.input_file, cfg.map_policy);
+        return run_configured_our_benchmark(lg_N, reps);
     }
     if (command == "--bench-custom") {
         int lg_N = argc >= 3 ? std::atoi(argv[2]) : 22;

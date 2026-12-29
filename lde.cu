@@ -18,8 +18,9 @@
 #include <vector>
 
 #include "caffe/interface.hpp"
+#include "host_permute.hpp"
 #include "PLONK/utils/function.cuh"
-#include "PLONK/utils/zkp/cuda/zksnark_ntt/ntt_kernel/ntt.cuh"
+#include "segmented_ntt.cuh"
 
 static_assert(sizeof(cpu::BLS12_381_Fr_G1) == 4 * sizeof(uint64_t),
               "LDE kernels copy field elements as four 64-bit limbs");
@@ -452,14 +453,22 @@ void scatter_stage_output_map_parallel(fr* dst,
 template <typename fr>
 void bit_rev_input_parallel(fr* dst,
                             const fr* src,
+                            uint64_t offset,
                             uint64_t count,
                             int lg_count,
-                            int num_threads) {
-    CpuThreadPool pool(num_threads);
+                            CpuThreadPool& pool) {
+    assert(lg_count >= 2 && (offset | count) % 4 == 0);
+    const uint64_t stride = uint64_t{1} << (lg_count - 2);
     pool.parallel_for(count, [&](uint64_t begin, uint64_t end) {
-        for (uint64_t i = begin; i < end; ++i) {
-            dst[reverse_bits_host(i, lg_count)] = src[i];
+        for (uint64_t i = (begin + 3) & ~uint64_t{3}; i < end; i += 4) {
+            const uint64_t s = reverse_bits_host((offset + i) >> 2, lg_count - 2);
+            fr* out = dst + offset + i;
+            host::store_field(out, src + s);
+            host::store_field(out + 1, src + s + 2 * stride);
+            host::store_field(out + 2, src + s + stride);
+            host::store_field(out + 3, src + s + 3 * stride);
         }
+        host::finish_stores();
     });
 }
 
@@ -605,56 +614,6 @@ void scatter_stage_output_chunk_parallel(fr* dst,
         scatter_stage_output_chunk_range(dst, src, chunk, chunk_elems,
                                          stage, iterations, begin, end);
     });
-}
-
-__global__ void lde_spread_powers_kernel(cuda::fr* dst,
-                                         const cuda::fr* src,
-                                         uint64_t compact_elems,
-                                         uint64_t compact_offset,
-                                         int lambda,
-                                         int lg_domain_size,
-                                         const cuda::fr* partial_group_gen_powers) {
-    const uint64_t idx = blockIdx.x * uint64_t(blockDim.x) + threadIdx.x;
-    const uint64_t expanded_elems = compact_elems << lambda;
-    if (idx >= expanded_elems) {
-        return;
-    }
-
-    cuda::fr value;
-    value.zero();
-    const uint64_t mask = (uint64_t{1} << lambda) - 1;
-    if ((idx & mask) == 0) {
-        const uint64_t compact_idx = idx >> lambda;
-        value = src[compact_idx];
-        const cuda::index_t pow =
-            cuda::bit_rev(static_cast<cuda::index_t>(compact_offset + compact_idx),
-                          lg_domain_size);
-        value *= cuda::get_intermediate_root(pow, partial_group_gen_powers);
-    }
-    dst[idx] = value;
-}
-
-void launch_lde_spread_powers(void* dst,
-                              const void* src,
-                              uint64_t compact_elems,
-                              uint64_t compact_offset,
-                              int lambda,
-                              int lg_domain_size,
-                              Ntt& ntt,
-                              cudaStream_t stream) {
-    auto* params = reinterpret_cast<cuda::fr*>(ntt.Params.mutable_gpu_data());
-    cuda::fr* partial_group_gen_powers = params + WINDOW_NUM * WINDOW_SIZE;
-    const uint64_t expanded_elems = compact_elems << lambda;
-    const int block = 256;
-    const uint64_t grid = (expanded_elems + block - 1) / block;
-    lde_spread_powers_kernel<<<static_cast<unsigned int>(grid), block, 0, stream>>>(
-        reinterpret_cast<cuda::fr*>(dst),
-        reinterpret_cast<const cuda::fr*>(src),
-        compact_elems,
-        compact_offset,
-        lambda,
-        lg_domain_size,
-        partial_group_gen_powers);
 }
 
 __device__ uint64_t reverse_bits_device_lde(uint64_t value, int bits) {
@@ -919,34 +878,7 @@ __global__ void scatter_stage_kernel(uint64_t* dst,
     dst[dst1 + 3] = src[src1 + 3];
 }
 
-template <int tile_dim>
-__global__ void pack_final_stage_rows_kernel(ulonglong4* dst,
-                                             const ulonglong4* src,
-                                             uint64_t rows_half,
-                                             uint64_t cols_per_chunk) {
-    __shared__ ulonglong4 tile[tile_dim][tile_dim + 1];
-
-    const uint64_t col_tile = blockIdx.x * uint64_t{tile_dim};
-    const uint64_t row_tile = blockIdx.y * uint64_t{tile_dim};
-    const uint64_t half = blockIdx.z;
-
-    const uint64_t read_col = col_tile + threadIdx.y;
-    const uint64_t read_row = row_tile + threadIdx.x;
-    if (read_col < cols_per_chunk && read_row < rows_half) {
-        const uint64_t src_idx = (read_col * rows_half + read_row) * 2 + half;
-        tile[threadIdx.y][threadIdx.x] = src[src_idx];
-    }
-    __syncthreads();
-
-    const uint64_t write_col = col_tile + threadIdx.x;
-    const uint64_t write_row = row_tile + threadIdx.y;
-    if (write_col < cols_per_chunk && write_row < rows_half) {
-        const uint64_t dst_idx = (half * rows_half + write_row) * cols_per_chunk + write_col;
-        dst[dst_idx] = tile[threadIdx.x][threadIdx.y];
-    }
-}
-
-bool should_use_gpu_final_pack(uint64_t chunk_elems,
+bool can_write_final_rows(uint64_t chunk_elems,
                                int stage,
                                int iterations,
                                int lg_domain_size) {
@@ -955,25 +887,6 @@ bool should_use_gpu_final_pack(uint64_t chunk_elems,
     }
     constexpr size_t threshold_bytes = size_t{2} << 20;
     return chunk_elems * sizeof(cpu::BLS12_381_Fr_G1) >= threshold_bytes;
-}
-
-void launch_pack_final_stage_rows(void* packed,
-                                  const void* stage_output,
-                                  uint64_t rows_half,
-                                  uint64_t cols_per_chunk,
-                                  cudaStream_t stream) {
-    constexpr int tile_dim = 16;
-    const dim3 block(tile_dim, tile_dim);
-    const dim3 grid(static_cast<unsigned int>((cols_per_chunk + tile_dim - 1) / tile_dim),
-                    static_cast<unsigned int>((rows_half + tile_dim - 1) / tile_dim),
-                    2);
-    pack_final_stage_rows_kernel<tile_dim>
-        <<<grid, block, 0, stream>>>(
-            reinterpret_cast<ulonglong4*>(packed),
-            reinterpret_cast<const ulonglong4*>(stage_output),
-            rows_half,
-            cols_per_chunk);
-    CUDA_CHECK(cudaGetLastError());
 }
 
 __global__ void transition_stage_kernel(uint64_t* dst,
@@ -1088,13 +1001,11 @@ struct LdeFirstPassWorkspace {
             d_work_ptrs[slot] = d_work[slot].mutable_gpu_data();
             d_scratch_ptrs[slot] = d_scratch[slot].mutable_gpu_data();
             cudaStreamCreate(&streams[slot]);
-            cudaEventCreateWithFlags(&done[slot], cudaEventDisableTiming);
         }
     }
 
     ~LdeFirstPassWorkspace() {
         for (int slot = 0; slot < pipeline_slots; ++slot) {
-            cudaEventDestroy(done[slot]);
             cudaStreamDestroy(streams[slot]);
         }
     }
@@ -1109,7 +1020,6 @@ struct LdeFirstPassWorkspace {
     void* d_work_ptrs[pipeline_slots] = {};
     void* d_scratch_ptrs[pipeline_slots] = {};
     cudaStream_t streams[pipeline_slots] = {};
-    cudaEvent_t done[pipeline_slots] = {};
 };
 
 struct LdeStagePassWorkspace {
@@ -1117,19 +1027,21 @@ struct LdeStagePassWorkspace {
 
     LdeStagePassWorkspace(size_t chunk_bytes,
                           int num_threads,
-                          LdeFirstPassWorkspace& device_workspace)
+                          LdeFirstPassWorkspace& device_workspace,
+                          bool needs_scatter)
         : gather_pool(num_threads),
-          scatter_pool0(num_threads),
-          scatter_pool1(num_threads) {
+          scatter_pool0(needs_scatter ? num_threads : 1),
+          scatter_pool1(needs_scatter ? num_threads : 1) {
         for (int slot = 0; slot < pipeline_slots; ++slot) {
             h_in[slot] = HostBuffer(chunk_bytes, true);
-            h_out[slot] = HostBuffer(chunk_bytes, true);
             h_in_ptrs[slot] = h_in[slot].as<cpu::BLS12_381_Fr_G1>();
-            h_out_ptrs[slot] = h_out[slot].as<cpu::BLS12_381_Fr_G1>();
+            if (needs_scatter) {
+                h_out[slot] = HostBuffer(chunk_bytes, true);
+                h_out_ptrs[slot] = h_out[slot].as<cpu::BLS12_381_Fr_G1>();
+            }
             d_buffers[slot] = &device_workspace.d_work[slot];
             d_ptrs[slot] = device_workspace.d_work_ptrs[slot];
-            d_pack_buffers[slot] = &device_workspace.d_scratch[slot];
-            d_pack_ptrs[slot] = device_workspace.d_scratch_ptrs[slot];
+            d_row_ptrs[slot] = device_workspace.d_scratch_ptrs[slot];
             cudaStreamCreate(&streams[slot]);
             cudaEventCreateWithFlags(&done[slot], cudaEventDisableTiming);
         }
@@ -1151,8 +1063,7 @@ struct LdeStagePassWorkspace {
     cpu::BLS12_381_Fr_G1* h_out_ptrs[pipeline_slots] = {};
     SyncedMemory* d_buffers[pipeline_slots] = {};
     void* d_ptrs[pipeline_slots] = {};
-    SyncedMemory* d_pack_buffers[pipeline_slots] = {};
-    void* d_pack_ptrs[pipeline_slots] = {};
+    void* d_row_ptrs[pipeline_slots] = {};
     cudaStream_t streams[pipeline_slots] = {};
     cudaEvent_t done[pipeline_slots] = {};
     CpuThreadPool gather_pool;
@@ -1161,13 +1072,14 @@ struct LdeStagePassWorkspace {
     CpuThreadPool* scatter_pools[pipeline_slots] = {&scatter_pool0, &scatter_pool1};
 };
 
-void run_first_lde_pass(cpu::BLS12_381_Fr_G1* bitrev_input,
+void run_first_lde_pass(const cpu::BLS12_381_Fr_G1* input,
+                        CpuThreadPool& pool,
+                        cpu::BLS12_381_Fr_G1* bitrev_input,
                         cpu::BLS12_381_Fr_G1* stage_out,
                         uint64_t compact_chunk_elems,
                         uint64_t chunk_count,
                         int lambda,
-                        int first_iterations,
-                        int lg_domain_size,
+                        const LdePlan& plan,
                         Ntt& ntt,
                         LdeFirstPassWorkspace& workspace) {
     constexpr int pipeline_slots = LdeFirstPassWorkspace::pipeline_slots;
@@ -1175,65 +1087,28 @@ void run_first_lde_pass(cpu::BLS12_381_Fr_G1* bitrev_input,
     const size_t compact_chunk_bytes = compact_chunk_elems * sizeof(cpu::BLS12_381_Fr_G1);
     const size_t expanded_chunk_bytes = expanded_chunk_elems * sizeof(cpu::BLS12_381_Fr_G1);
 
+    const int lg_domain_size = plan.lg_domain_size;
+    const auto& first_groups = plan.first_groups;
+    assert(first_groups.size() == 1 || first_groups.size() == 2);
     for (uint64_t chunk = 0; chunk < chunk_count; ++chunk) {
         const int slot = chunk % pipeline_slots;
-        if (chunk >= static_cast<uint64_t>(pipeline_slots)) {
-            cudaEventSynchronize(workspace.done[slot]);
-        }
-
+        bit_rev_input_parallel(bitrev_input, input, chunk * compact_chunk_elems,
+                               compact_chunk_elems, lg_domain_size - lambda, pool);
         cudaMemcpyAsync(workspace.d_compact_ptrs[slot],
                         bitrev_input + chunk * compact_chunk_elems,
                         compact_chunk_bytes,
                         cudaMemcpyHostToDevice,
                         workspace.streams[slot]);
-        launch_lde_spread_powers(workspace.d_work_ptrs[slot],
-                                 workspace.d_compact_ptrs[slot],
-                                 compact_chunk_elems,
-                                 chunk * compact_chunk_elems,
-                                 lambda,
-                                 lg_domain_size,
-                                 ntt,
-                                 workspace.streams[slot]);
-
-        const std::vector<int> first_groups = split_supported_stage(first_iterations);
-        if (first_groups.size() == 1) {
-            ntt.stage_no_rotate(workspace.d_work[slot], lg_domain_size,
-                                first_groups[0], 0, chunk, workspace.streams[slot]);
-            launch_scatter_stage(workspace.d_scratch_ptrs[slot], workspace.d_work_ptrs[slot],
-                                 chunk, expanded_chunk_elems,
-                                 0, first_groups[0], workspace.streams[slot]);
-            cudaMemcpyAsync(stage_out + chunk * expanded_chunk_elems,
-                            workspace.d_scratch_ptrs[slot],
-                            expanded_chunk_bytes,
-                            cudaMemcpyDeviceToHost,
-                            workspace.streams[slot]);
-        } else {
-            assert(first_groups.size() == 2);
-            const int first_step = first_groups[0];
-            const int second_step = first_groups[1];
-            ntt.stage_no_rotate(workspace.d_work[slot], lg_domain_size,
-                                first_step, 0, chunk, workspace.streams[slot]);
-            launch_transition_stage(workspace.d_scratch_ptrs[slot], workspace.d_work_ptrs[slot],
-                                    chunk, expanded_chunk_elems,
-                                    0, first_step,
-                                    first_step, second_step,
-                                    workspace.streams[slot]);
-            ntt.stage_no_rotate(workspace.d_scratch[slot], lg_domain_size,
-                                second_step, first_step, chunk, workspace.streams[slot]);
-            launch_scatter_stage(workspace.d_work_ptrs[slot], workspace.d_scratch_ptrs[slot],
-                                 chunk, expanded_chunk_elems,
-                                 first_step, second_step, workspace.streams[slot]);
-            cudaMemcpyAsync(stage_out + chunk * expanded_chunk_elems,
-                            workspace.d_work_ptrs[slot],
-                            expanded_chunk_bytes,
-                            cudaMemcpyDeviceToHost,
-                            workspace.streams[slot]);
-        }
-        cudaEventRecord(workspace.done[slot], workspace.streams[slot]);
+        segmented::Transform(ntt).columns(workspace.d_work_ptrs[slot], expanded_chunk_elems,
+                                          first_groups[0], first_groups.size() == 2 ? first_groups[1] : 0,
+                                          workspace.streams[slot], workspace.d_compact_ptrs[slot],
+                                          lg_domain_size, lambda, chunk);
+        CUDA_CHECK(cudaMemcpyAsync(stage_out + chunk * expanded_chunk_elems,
+                                   workspace.d_work_ptrs[slot], expanded_chunk_bytes,
+                                   cudaMemcpyDeviceToHost, workspace.streams[slot]));
     }
-
     for (int slot = 0; slot < pipeline_slots; ++slot) {
-        cudaEventSynchronize(workspace.done[slot]);
+        CUDA_CHECK(cudaStreamSynchronize(workspace.streams[slot]));
     }
 }
 
@@ -1248,18 +1123,17 @@ void run_lde_stage_pass(cpu::BLS12_381_Fr_G1* stage_in,
                         Ntt& ntt,
                         LdeStagePassWorkspace& workspace,
                         const StageIndexMap* stage_map,
-                        bool enable_gpu_final_pack) {
+                        bool enable_direct_rows) {
     assert(iterations <= 10);
     constexpr int pipeline_slots = LdeStagePassWorkspace::pipeline_slots;
     const size_t chunk_bytes = expanded_chunk_elems * sizeof(cpu::BLS12_381_Fr_G1);
-    const bool use_gpu_final_pack =
-        enable_gpu_final_pack &&
-        should_use_gpu_final_pack(expanded_chunk_elems, stage, iterations, lg_domain_size);
-    const uint64_t final_rows_half = uint64_t{1} << (iterations - 1);
+    const bool direct_rows =
+        enable_direct_rows &&
+        can_write_final_rows(expanded_chunk_elems, stage, iterations, lg_domain_size);
     const uint64_t final_rows = uint64_t{1} << iterations;
     const uint64_t final_cols = uint64_t{1} << stage;
     const uint64_t final_cols_per_chunk =
-        use_gpu_final_pack ? (expanded_chunk_elems / 2) / final_rows_half : 0;
+        direct_rows ? expanded_chunk_elems / final_rows : 0;
     const size_t field_bytes = sizeof(cpu::BLS12_381_Fr_G1);
     uint64_t completed_chunk[pipeline_slots] = {};
     bool slot_valid[pipeline_slots] = {};
@@ -1308,47 +1182,34 @@ void run_lde_stage_pass(cpu::BLS12_381_Fr_G1* stage_in,
         }
     };
 
-    if (use_gpu_final_pack) {
-        if (chunk_count > 0) {
-            gather_current(0, 0);
-        }
+    if (direct_rows) {
         for (uint64_t chunk = 0; chunk < chunk_count; ++chunk) {
             const int slot = chunk % pipeline_slots;
             cudaStream_t stream = workspace.streams[slot];
-            if (chunk >= static_cast<uint64_t>(pipeline_slots)) {
-                cudaEventSynchronize(workspace.done[slot]);
+            const uint64_t col_begin = chunk * final_cols_per_chunk;
+            if (chunk >= pipeline_slots) {
+                CUDA_CHECK(cudaEventSynchronize(workspace.done[slot]));
             }
-
+            host::transpose_columns(workspace.h_in_ptrs[slot], stage_in + col_begin,
+                                    final_rows, final_cols, final_cols_per_chunk,
+                                    workspace.gather_pool, final_rows);
             cudaMemcpyAsync(workspace.d_ptrs[slot], workspace.h_in_ptrs[slot],
                             chunk_bytes, cudaMemcpyHostToDevice, stream);
-            ntt.stage_no_rotate(*workspace.d_buffers[slot], lg_domain_size,
-                                iterations, stage, chunk, stream);
-            launch_pack_final_stage_rows(workspace.d_pack_ptrs[slot],
-                                         workspace.d_ptrs[slot],
-                                         final_rows_half,
-                                         final_cols_per_chunk,
-                                         stream);
-            const uint64_t col_begin = chunk * final_cols_per_chunk;
+            CUDA_CHECK(cudaEventRecord(workspace.done[slot], stream));
+            segmented::Transform(ntt).rows(workspace.d_ptrs[slot], workspace.d_row_ptrs[slot],
+                                           expanded_chunk_elems, lg_domain_size,
+                                           stage, iterations, chunk, stream);
             cudaMemcpy2DAsync(output + col_begin,
                               final_cols * field_bytes,
-                              workspace.d_pack_ptrs[slot],
+                              workspace.d_row_ptrs[slot],
                               final_cols_per_chunk * field_bytes,
                               final_cols_per_chunk * field_bytes,
                               final_rows,
                               cudaMemcpyDeviceToHost,
                               stream);
-            cudaEventRecord(workspace.done[slot], stream);
-
-            if (chunk + 1 < chunk_count) {
-                const int next_h_slot = (chunk + 1) % pipeline_slots;
-                if (chunk + 1 >= static_cast<uint64_t>(pipeline_slots)) {
-                    cudaEventSynchronize(workspace.done[next_h_slot]);
-                }
-                gather_current(next_h_slot, chunk + 1);
-            }
         }
         for (int slot = 0; slot < pipeline_slots; ++slot) {
-            cudaEventSynchronize(workspace.done[slot]);
+            CUDA_CHECK(cudaStreamSynchronize(workspace.streams[slot]));
         }
         return;
     }
@@ -1356,7 +1217,7 @@ void run_lde_stage_pass(cpu::BLS12_381_Fr_G1* stage_in,
     for (uint64_t chunk = 0; chunk < chunk_count; ++chunk) {
         const int slot = chunk % pipeline_slots;
         if (slot_valid[slot]) {
-            cudaEventSynchronize(workspace.done[slot]);
+            CUDA_CHECK(cudaEventSynchronize(workspace.done[slot]));
             launch_scatter(slot, completed_chunk[slot]);
             slot_valid[slot] = false;
         }
@@ -1377,7 +1238,7 @@ void run_lde_stage_pass(cpu::BLS12_381_Fr_G1* stage_in,
 
     for (int slot = 0; slot < pipeline_slots; ++slot) {
         if (slot_valid[slot]) {
-            cudaEventSynchronize(workspace.done[slot]);
+            CUDA_CHECK(cudaEventSynchronize(workspace.done[slot]));
             launch_scatter(slot, completed_chunk[slot]);
             slot_valid[slot] = false;
         }
@@ -1395,7 +1256,7 @@ float our_lde(cpu::BLS12_381_Fr_G1* input,
               int step2_thread,
               Ntt& ntt,
               cpu::BLS12_381_Fr_G1* output_copy = nullptr,
-              bool enable_gpu_final_pack = true) {
+              bool enable_direct_rows = true) {
     const LdePlan plan = make_lde_plan(lg_N, lambda);
     if (plan.first_original_iterations + lg_k > lg_N) {
         throw std::runtime_error("lg_k is too large for the selected LDE split");
@@ -1421,14 +1282,19 @@ float our_lde(cpu::BLS12_381_Fr_G1* input,
     std::vector<StageIndexMap> stage_maps;
     int map_stage = plan.first_iterations;
     for (int iterations : plan.remaining_groups) {
+        if (enable_direct_rows &&
+            can_write_final_rows(expanded_chunk_elems, map_stage, iterations, plan.lg_domain_size)) {
+            break;
+        }
         stage_maps.push_back(build_stage_index_map(expanded_chunk_elems, chunk_count,
                                                    map_stage, iterations, step2_thread));
         map_stage += iterations;
     }
-    std::memset(output_cpu, 0, expanded_N * field_bytes);
 
+    CpuThreadPool bitrev_pool(step1_thread);
     LdeFirstPassWorkspace first_workspace(compact_chunk_bytes, expanded_chunk_bytes);
-    LdeStagePassWorkspace stage_workspace(expanded_chunk_bytes, step2_thread, first_workspace);
+    LdeStagePassWorkspace stage_workspace(expanded_chunk_bytes, step2_thread, first_workspace,
+                                          !stage_maps.empty());
 
     cudaEvent_t start, stop;
     cudaEventCreate(&start);
@@ -1436,11 +1302,9 @@ float our_lde(cpu::BLS12_381_Fr_G1* input,
     cudaDeviceSynchronize();
     cudaEventRecord(start, 0);
 
-    bit_rev_input_parallel(bitrev_input_cpu, input, N, lg_N, step1_thread);
-    run_first_lde_pass(bitrev_input_cpu, stage1_out_cpu,
+    run_first_lde_pass(input, bitrev_pool, bitrev_input_cpu, stage1_out_cpu,
                        compact_chunk_elems, chunk_count,
-                       lambda, plan.first_iterations, plan.lg_domain_size, ntt,
-                       first_workspace);
+                       lambda, plan, ntt, first_workspace);
 
     cpu::BLS12_381_Fr_G1* current = stage1_out_cpu;
     cpu::BLS12_381_Fr_G1* next = output_cpu;
@@ -1452,10 +1316,8 @@ float our_lde(cpu::BLS12_381_Fr_G1* input,
         run_lde_stage_pass(current, next,
                            expanded_chunk_elems, chunk_count,
                            stage, iterations,
-                               plan.lg_domain_size, step2_thread, ntt,
-                               stage_workspace,
-                               stage_map,
-                               enable_gpu_final_pack);
+                           plan.lg_domain_size, step2_thread, ntt,
+                           stage_workspace, stage_map, enable_direct_rows);
         stage += iterations;
         ++map_idx;
         std::swap(current, next);
@@ -1638,7 +1500,7 @@ int our_lde_step2_threads_for_lg_k(int lg_N, int lambda, int lg_k) {
     }
     if (lg_k >= 0 && lg_k <= 9) {
         static const int tuned_20_l2[10] = {8, 8, 4, 8, 4, 4, 12, 12, 20, 20};
-        static const int tuned_20_l3[10] = {8, 8, 8, 4, 4, 32, 12, 12, 24, 24};
+        static const int tuned_20_l3[10] = {8, 8, 8, 4, 4, 32, 12, 20, 24, 24};
         static const int tuned_22_l2[10] = {4, 4, 8, 8, 32, 20, 12, 20, 20, 24};
         static const int tuned_22_l3[10] = {8, 16, 4, 32, 20, 12, 12, 24, 24, 24};
         static const int tuned_24_l2[10] = {12, 8, 32, 20, 12, 12, 20, 20, 12, 24};
@@ -1666,9 +1528,12 @@ int our_lde_step2_threads_for_lg_k(int lg_N, int lambda, int lg_k) {
 }
 
 struct LdeScaleConfig {
+    static constexpr int lg_k_begin = 1;
+    static constexpr int lg_k_end = 8;
+
     int lg_N;
     int lambda;
-    int ours_lg_k;
+    int check_lg_k;
     int reps;
     const char* input_file;
 };
@@ -1677,26 +1542,26 @@ LdeScaleConfig lde_scale_config(int lg_N, int lambda) {
     switch (lg_N) {
     case 20:
         if (lambda == 2) {
-            return {20, 2, 6, 3, "../../input.bin"};
+            return {20, 2, 8, 3, "../../input.bin"};
         }
         if (lambda == 3) {
-            return {20, 3, 5, 3, "../../input.bin"};
+            return {20, 3, 7, 3, "../../input.bin"};
         }
         break;
     case 22:
         if (lambda == 2) {
-            return {22, 2, 4, 3, "../../input.bin"};
+            return {22, 2, 8, 3, "../../input.bin"};
         }
         if (lambda == 3) {
-            return {22, 3, 3, 3, "../../input.bin"};
+            return {22, 3, 7, 3, "../../input.bin"};
         }
         break;
     case 24:
         if (lambda == 2) {
-            return {24, 2, 2, 3, "../../input-24.bin"};
+            return {24, 2, 4, 3, "../../input-24.bin"};
         }
         if (lambda == 3) {
-            return {24, 3, 1, 3, "../../input-24.bin"};
+            return {24, 3, 6, 3, "../../input-24.bin"};
         }
         break;
     default:
@@ -1932,23 +1797,23 @@ int run_check(int lg_N, int lambda) {
 
     Ntt ntt(32);
     const int step1_thread = our_lde_step1_threads_for_config(cfg.lg_N, cfg.lambda);
-    const int step2_thread = our_lde_step2_threads_for_lg_k(cfg.lg_N, cfg.lambda, cfg.ours_lg_k);
-    our_lde(input_cpu, cfg.lg_N, cfg.lambda, cfg.ours_lg_k,
+    const int step2_thread = our_lde_step2_threads_for_lg_k(cfg.lg_N, cfg.lambda, cfg.check_lg_k);
+    our_lde(input_cpu, cfg.lg_N, cfg.lambda, cfg.check_lg_k,
             step1_thread, step2_thread, ntt, gpu_pack_cpu, true);
-    our_lde(input_cpu, cfg.lg_N, cfg.lambda, cfg.ours_lg_k,
+    our_lde(input_cpu, cfg.lg_N, cfg.lambda, cfg.check_lg_k,
             step1_thread, step2_thread, ntt, cpu_scatter_cpu, false);
     return compare_outputs(cpu_scatter_cpu, gpu_pack_cpu, expanded_N) ? 0 : 1;
 }
 
-int run_configured_benchmark(int lg_N, int lambda) {
+int run_configured_benchmark(int lg_N, int lambda, int reps = 0) {
     const LdeScaleConfig cfg = lde_scale_config(lg_N, lambda);
-    return run_benchmark(cfg.lg_N, cfg.lambda, cfg.ours_lg_k, cfg.ours_lg_k,
-                         cfg.reps, cfg.input_file);
+    return run_benchmark(cfg.lg_N, cfg.lambda, cfg.lg_k_begin, cfg.lg_k_end,
+                         reps > 0 ? reps : cfg.reps, cfg.input_file);
 }
 
 int run_configured_naive_benchmark(int lg_N, int lambda) {
     const LdeScaleConfig cfg = lde_scale_config(lg_N, lambda);
-    return run_naive_benchmark(cfg.lg_N, cfg.lambda, 1, 8,
+    return run_naive_benchmark(cfg.lg_N, cfg.lambda, cfg.lg_k_begin, cfg.lg_k_end,
                                cfg.reps, cfg.input_file);
 }
 
@@ -1970,11 +1835,6 @@ int run_configured_scale_naive_benchmark(int lg_N) {
         }
     }
     return 0;
-}
-
-int run_sweep_benchmark(int lg_N, int lambda, int reps) {
-    const LdeScaleConfig cfg = lde_scale_config(lg_N, lambda);
-    return run_benchmark(cfg.lg_N, cfg.lambda, 1, 8, reps, cfg.input_file);
 }
 
 int run_default_suite() {
@@ -2013,7 +1873,7 @@ int main(int argc, char** argv) {
             const int lg_N = std::atoi(argv[2]);
             const int lambda = std::atoi(argv[3]);
             const int reps = argc == 5 ? std::atoi(argv[4]) : 1;
-            return run_sweep_benchmark(lg_N, lambda, reps);
+            return run_configured_benchmark(lg_N, lambda, reps);
         }
         if (std::strcmp(argv[1], "--bench-sweep-range") == 0) {
             if (argc < 6 || argc > 7) {

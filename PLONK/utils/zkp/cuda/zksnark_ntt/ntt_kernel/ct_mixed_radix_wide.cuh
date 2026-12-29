@@ -607,7 +607,9 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_(
   d_inout[idx1] = r1;
 }
 
-template <int intermediate_mul, typename fr_t>
+enum class StageLayout { local, lde_input, row_output };
+
+template <int intermediate_mul, typename fr_t, StageLayout layout = StageLayout::local>
 __launch_bounds__(768, 1) __global__ void _CT_NTT_without_rotate(
     const unsigned int radix,
     const unsigned int lg_domain_size,
@@ -621,7 +623,10 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_without_rotate(
     const fr_t* d_intermediate_twiddles,
     const unsigned int intermediate_twiddle_shift,
     const bool is_intt,
-    const fr_t* d_domain_size_inverse) {
+    const fr_t* d_domain_size_inverse,
+    fr_t* output = nullptr,
+    const fr_t* powers = nullptr,
+    unsigned int lambda = 0) {
 #if (__CUDACC_VER_MAJOR__ - 0) >= 11
   __builtin_assume(lg_domain_size <= MAX_LG_DOMAIN_SIZE);
   __builtin_assume(radix <= 10);
@@ -649,8 +654,18 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_without_rotate(
   idx0 = idx0 * 2 + thread_ntt_pos;
   index_t idx1 = idx0 + inp_ntt_size;
 
-  fr_t r0 = d_inout[idx0];
-  fr_t r1 = d_inout[idx1];
+  fr_t r0, r1;
+  if constexpr (layout == StageLayout::lde_input) {
+    r0.zero();
+    r1.zero();
+    if ((idx0 & ((index_t{1} << lambda) - 1)) == 0) {
+      const index_t exponent = bit_rev((global_tid * 2) >> lambda, lg_domain_size);
+      r0 = d_inout[idx0 >> lambda] * get_intermediate_root(exponent, powers);
+    }
+  } else {
+    r0 = d_inout[idx0];
+    r1 = d_inout[idx1];
+  }
 
   if (intermediate_mul == 1) {
     unsigned int diff_mask = (1 << (iterations - 1)) - 1;
@@ -746,8 +761,19 @@ __launch_bounds__(768, 1) __global__ void _CT_NTT_without_rotate(
     r0 *= *(reinterpret_cast<const fr_t*>(d_domain_size_inverse));
     r1 *= *(reinterpret_cast<const fr_t*>(d_domain_size_inverse));
   }
-  d_inout[idx0] = r0;
-  d_inout[idx1] = r1;
+  if constexpr (layout == StageLayout::lde_input) {
+    const index_t first = blockIdx.x * (2 * out_ntt_size) + threadIdx.x;
+    output[first] = r0;
+    output[first + out_ntt_size] = r1;
+  } else if constexpr (layout == StageLayout::row_output) {
+    const index_t width = gridDim.x;
+    const index_t first = threadIdx.x * width + blockIdx.x;
+    output[first] = r0;
+    output[first + out_ntt_size * width] = r1;
+  } else {
+    d_inout[idx0] = r0;
+    d_inout[idx1] = r1;
+  }
 }
 
 template <typename fr_t>

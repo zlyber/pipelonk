@@ -28,6 +28,9 @@ Build:
 
 ```
 cd /path/to/ppopp26-artifact
+unzip -n input.bin.zip input.bin
+unzip -n input-24.bin.zip input-24.bin
+test -f input-26.bin || cat input-24.bin input-24.bin input-24.bin input-24.bin > input-26.bin
 cmake -S NTT -B NTT/build
 cmake --build NTT/build -j
 cd NTT/build
@@ -53,13 +56,17 @@ Optional correctness checks:
 
 ```
 ./NTT --check-split 22
+./NTT --check-split 24
+./NTT --check-split 26
 ./NTT --check-baseline 22
 ```
 
 Optional sweep for tuning `ours_ntt` across `k=1..8`:
 
 ```
-./NTT --bench-sweep <lg_N> [reps]
+./NTT --bench-sweep 22 3
+./NTT --bench-sweep 24 3
+./NTT --bench-sweep 26 3
 ```
 
 #### Evaluate LDE
@@ -67,6 +74,8 @@ Build:
 
 ```
 cd /path/to/ppopp26-artifact
+unzip -n input.bin.zip input.bin
+unzip -n input-24.bin.zip input-24.bin
 cmake -S LDE -B LDE/build
 cmake --build LDE/build -j
 cd LDE/build
@@ -91,14 +100,20 @@ Evaluate the LDE baseline:
 To test only one expansion factor, pass `lambda` explicitly:
 
 ```
-./LDE --bench <lg_N> <lambda>
-./LDE --bench-naive <lg_N> <lambda>
+./LDE --bench 20 2
+./LDE --bench-naive 20 2
+./LDE --check 20 2
 ```
 
 Optional sweep for tuning `our_lde` across `k=1..8`:
 
 ```
-./LDE --bench-sweep <lg_N> <lambda> [reps]
+./LDE --bench-sweep 20 2 3
+./LDE --bench-sweep 22 2 3
+./LDE --bench-sweep 24 2 3
+./LDE --bench-sweep 20 3 3
+./LDE --bench-sweep 22 3 3
+./LDE --bench-sweep 24 3 3
 ```
 #### Evaluate Missing Operators
 This test includes the grand product, polynomial evaluation, and polynomial division.
