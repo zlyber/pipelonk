@@ -120,7 +120,7 @@ This test includes the grand product, polynomial evaluation, and polynomial divi
 ```
 1. cd to the artifact directory
 2. cd miss_ops
-3. mkdir build & cd build
+3. mkdir -p build && cd build
 4. cmake ..
 5. make -j
 6. ./miss_ops
